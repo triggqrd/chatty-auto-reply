@@ -28,7 +28,7 @@ import javax.swing.table.AbstractTableModel;
  * Settings panel for the Sleep-Until-Live feature.  Lets the user configure
  * which streamer/profile pairs to watch and whether the feature is enabled.
  */
-public class SleepUntilLiveSettings extends SettingsPanel {
+public class SleepUntilLiveSettings extends JPanel {
 
     private final AutoReplyManager autoReplyManager;
 
@@ -42,7 +42,6 @@ public class SleepUntilLiveSettings extends SettingsPanel {
     public SleepUntilLiveSettings(SettingsDialog dialog,
                                    SleepUntilLiveManager sleepManager,
                                    AutoReplyManager autoReplyManager) {
-        super(true);
         this.autoReplyManager = autoReplyManager;
 
         setLayout(new GridBagLayout());
@@ -197,10 +196,13 @@ public class SleepUntilLiveSettings extends SettingsPanel {
     private final class PairTableModel extends AbstractTableModel {
 
         private final List<StreamerProfilePair> pairs = new ArrayList<>();
+        /** Cached profile list — refreshed in setPairs/addPair, not per cell render. */
+        private List<AutoReplyProfile> cachedProfiles = new ArrayList<>();
 
         void setPairs(List<StreamerProfilePair> newPairs) {
             pairs.clear();
             pairs.addAll(newPairs);
+            cachedProfiles = autoReplyManager.getConfig().getProfiles();
             fireTableDataChanged();
         }
 
@@ -210,6 +212,7 @@ public class SleepUntilLiveSettings extends SettingsPanel {
 
         void addPair(StreamerProfilePair pair) {
             pairs.add(pair);
+            cachedProfiles = autoReplyManager.getConfig().getProfiles();
             fireTableRowsInserted(pairs.size() - 1, pairs.size() - 1);
         }
 
@@ -239,8 +242,8 @@ public class SleepUntilLiveSettings extends SettingsPanel {
             if (col == 0) {
                 return pair.streamer;
             }
-            // Look up the human-readable profile name; fall back to the ID if not found.
-            for (AutoReplyProfile p : autoReplyManager.getConfig().getProfiles()) {
+            // Look up profile name from cache (not a deep copy per cell render)
+            for (AutoReplyProfile p : cachedProfiles) {
                 if (p.getId().equals(pair.profileId)) {
                     return p.getName();
                 }

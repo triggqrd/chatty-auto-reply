@@ -17,6 +17,7 @@ public class MacAwtOptions {
      */
     public static void setMacLookSettings(Settings settings) {
         System.setProperty("apple.awt.application.name", "Chatty");
+        System.setProperty("apple.awt.UIElement", "true");
         if (settings.getBoolean("macScreenMenuBar")) {
             System.setProperty("apple.laf.useScreenMenuBar", "true");
         }

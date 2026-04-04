@@ -73,6 +73,7 @@ public class AutoReplySettings extends SettingsPanel {
     private final JTextField sequentialChannelField = new JTextField();
     private final JButton resetAllSequentialButton = new JButton(Language.getString("settings.autoReply.sequential.resetAll"));
     private AutoReplyManager.SequentialProgressListener sequentialProgressListener;
+    private final Timer validationDebounce;
     private final SleepUntilLiveSettings sleepUntilLiveSettings;
 
     public AutoReplySettings(SettingsDialog dialog, AutoReplyManager autoReplyManager) {
@@ -80,6 +81,8 @@ public class AutoReplySettings extends SettingsPanel {
         this.dialog = dialog;
         this.autoReplyManager = autoReplyManager;
         this.sleepUntilLiveSettings = new SleepUntilLiveSettings(dialog, null, autoReplyManager);
+        this.validationDebounce = new Timer(150, e -> refreshValidationNow());
+        this.validationDebounce.setRepeats(false);
         buildUi();
         installListeners();
         updateActiveProfileCombo();
@@ -531,6 +534,8 @@ public class AutoReplySettings extends SettingsPanel {
     }
 
     private void showProfile(AutoReplyProfile profile) {
+        // Hide during rebuild to prevent intermediate layout passes
+        triggerEditorsPanel.setVisible(false);
         triggerEditors.clear();
         triggerEditorsPanel.removeAll();
         if (profile != null) {
@@ -538,12 +543,17 @@ public class AutoReplySettings extends SettingsPanel {
                 addTriggerEditor(profile, trigger);
             }
         }
+        triggerEditorsPanel.setVisible(true);
         triggerEditorsPanel.revalidate();
         triggerEditorsPanel.repaint();
         refreshValidation();
     }
 
     private void refreshValidation() {
+        validationDebounce.restart();
+    }
+
+    private void refreshValidationNow() {
         AutoReplyProfile profile = profileList.getSelectedValue();
         if (profile == null) {
             validationLabel.setForeground(Color.GRAY);
@@ -1017,7 +1027,9 @@ public class AutoReplySettings extends SettingsPanel {
             add(new JLabel(Language.getString("settings.autoReply.trigger.allowedAuthors")), gbc);
 
             allowField = new JTextField(String.join(", ", trigger.getAllowAuthors()));
-            allowField.getDocument().addDocumentListener(documentListener(() -> trigger.setAllowAuthors(parseAllowList(allowField.getText()))));
+            Timer allowDebounce = new Timer(250, e -> trigger.setAllowAuthors(parseAllowList(allowField.getText())));
+            allowDebounce.setRepeats(false);
+            allowField.getDocument().addDocumentListener(documentListener(allowDebounce::restart));
             gbc.gridx = 1;
             gbc.gridwidth = 2;
             gbc.weightx = 1;

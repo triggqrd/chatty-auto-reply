@@ -42,6 +42,7 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -301,7 +302,9 @@ public class AutoReplySettings extends SettingsPanel {
             }
         });
 
-        sequentialChannelField.getDocument().addDocumentListener(documentListener(this::refreshSequentialIndicators));
+        Timer channelDebounce = new Timer(300, e -> refreshSequentialIndicators());
+        channelDebounce.setRepeats(false);
+        sequentialChannelField.getDocument().addDocumentListener(documentListener(channelDebounce::restart));
 
         defaultSoundCombo.addActionListener(e -> updateDefaultSound());
         installComboEditorListener(defaultSoundCombo, this::updateDefaultSound);
@@ -532,10 +535,10 @@ public class AutoReplySettings extends SettingsPanel {
     }
 
     private void initSequentialChannel() {
-        if (dialog == null || dialog.getOwner() == null) {
+        if (dialog == null || dialog.getMainOwner() == null) {
             return;
         }
-        String channel = dialog.getOwner().getActiveRoom().getChannel();
+        String channel = dialog.getMainOwner().getActiveRoom().getChannel();
         if (!StringUtil.isNullOrEmpty(channel)) {
             sequentialChannelField.setText(channel);
         }
@@ -821,10 +824,14 @@ public class AutoReplySettings extends SettingsPanel {
             repliesArea = new JTextArea(trigger.getReply(), 3, 20);
             repliesArea.setLineWrap(true);
             repliesArea.setWrapStyleWord(true);
-            repliesArea.getDocument().addDocumentListener(documentListener(() -> {
-                trigger.setReply(repliesArea.getText());
+            Timer replyDebounce = new Timer(300, e -> {
                 refreshValidation();
                 updateSequentialIndicator();
+            });
+            replyDebounce.setRepeats(false);
+            repliesArea.getDocument().addDocumentListener(documentListener(() -> {
+                trigger.setReply(repliesArea.getText());
+                replyDebounce.restart();
             }));
             JScrollPane repliesScroll = new JScrollPane(repliesArea);
             repliesScroll.setPreferredSize(new Dimension(220, 70));

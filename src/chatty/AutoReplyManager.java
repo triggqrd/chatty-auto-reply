@@ -124,6 +124,7 @@ public class AutoReplyManager {
             else {
                 progress.put(key, toSequentialProgressMap(update));
             }
+            settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
             settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
             persistSequentialProgress();
         }
@@ -140,6 +141,7 @@ public class AutoReplyManager {
             Map<String, Object> progress = getSequentialProgressMap();
             changed = progress.remove(key) != null;
             if (changed) {
+                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
                 settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
                 persistSequentialProgress();
             }
@@ -155,6 +157,7 @@ public class AutoReplyManager {
             Map<String, Object> progress = getSequentialProgressMap();
             if (!progress.isEmpty()) {
                 progress.clear();
+                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
                 settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
                 persistSequentialProgress();
                 changed = true;
@@ -180,6 +183,7 @@ public class AutoReplyManager {
                 changed = progress.keySet().removeIf(key -> !activeTriggerIds.contains(extractTriggerId(key)));
             }
             if (changed) {
+                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
                 settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
                 persistSequentialProgress();
             }
@@ -209,6 +213,7 @@ public class AutoReplyManager {
                 }
             }
             if (changed) {
+                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
                 settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
                 persistSequentialProgress();
             }

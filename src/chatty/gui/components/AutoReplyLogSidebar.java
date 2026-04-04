@@ -28,11 +28,14 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextField;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 
 /**
  * Sidebar widget showing recent auto-reply activity with per-day headers.
@@ -46,8 +49,10 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
     private final DefaultListModel<LogListItem> model = new DefaultListModel<>();
     private final JList<LogListItem> list = new JList<>(model);
     private final JComboBox<String> channelSelector = new JComboBox<>();
+    private final JTextField searchField = new JTextField();
     private boolean listening;
     private boolean updatingChannels;
+    private List<AutoReplyLogEntry> lastEntries = new ArrayList<>();
 
     public AutoReplyLogSidebar(AutoReplyLogStore store) {
         this.store = store;
@@ -69,6 +74,23 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
         controls.add(clearButton);
         header.add(controls, BorderLayout.EAST);
 
+        JPanel topPanel = new JPanel();
+        topPanel.setLayout(new BoxLayout(topPanel, BoxLayout.Y_AXIS));
+        topPanel.setOpaque(false);
+        topPanel.add(header);
+
+        JPanel searchPanel = new JPanel(new BorderLayout());
+        searchPanel.setOpaque(false);
+        searchPanel.setBorder(new EmptyBorder(0, 8, 6, 8));
+        searchField.putClientProperty("JTextField.placeholderText", "Search log...");
+        searchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { rebuild(lastEntries); }
+            @Override public void removeUpdate(DocumentEvent e) { rebuild(lastEntries); }
+            @Override public void changedUpdate(DocumentEvent e) { rebuild(lastEntries); }
+        });
+        searchPanel.add(searchField, BorderLayout.CENTER);
+        topPanel.add(searchPanel);
+
         list.setCellRenderer(new LogListRenderer());
         list.setFocusable(false);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -78,7 +100,7 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.getVerticalScrollBar().setUnitIncrement(20);
 
-        add(header, BorderLayout.NORTH);
+        add(topPanel, BorderLayout.NORTH);
         add(scroll, BorderLayout.CENTER);
 
         setPreferredSize(new Dimension(300, 360));
@@ -105,16 +127,23 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
     @Override
     public void onLogUpdated(List<AutoReplyLogEntry> entries, AutoReplyLogEntry newEntry) {
         List<AutoReplyLogEntry> snapshot = new ArrayList<>(entries);
-        SwingUtilities.invokeLater(() -> rebuild(snapshot));
+        SwingUtilities.invokeLater(() -> {
+            lastEntries = snapshot;
+            rebuild(snapshot);
+        });
     }
 
     private void rebuild(List<AutoReplyLogEntry> entries) {
         updateChannelSelector(entries);
         String filterChannel = getSelectedChannel();
+        String searchText = searchField.getText().trim().toLowerCase(java.util.Locale.ENGLISH);
         model.clear();
         LocalDate lastDate = null;
         for (AutoReplyLogEntry entry : entries) {
             if (filterChannel != null && !entry.getChannel().equalsIgnoreCase(filterChannel)) {
+                continue;
+            }
+            if (!searchText.isEmpty() && !matchesSearch(entry, searchText)) {
                 continue;
             }
             LocalDate date = Instant.ofEpochMilli(entry.getDisplayTimeMillis())
@@ -131,6 +160,13 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
             list.ensureIndexIsVisible(lastIndex);
             list.setSelectedIndex(lastIndex);
         }
+    }
+
+    private boolean matchesSearch(AutoReplyLogEntry entry, String searchText) {
+        return entry.getTrigger().toLowerCase(java.util.Locale.ENGLISH).contains(searchText)
+                || entry.getReply().toLowerCase(java.util.Locale.ENGLISH).contains(searchText)
+                || entry.getProfile().toLowerCase(java.util.Locale.ENGLISH).contains(searchText)
+                || entry.getChannel().toLowerCase(java.util.Locale.ENGLISH).contains(searchText);
     }
 
     private void updateChannelSelector(List<AutoReplyLogEntry> entries) {

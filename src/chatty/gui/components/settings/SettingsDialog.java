@@ -138,7 +138,7 @@ public class SettingsDialog extends JDialog implements ActionListener {
     
     private final MatchingPresets matchingPresets;
 
-    MainGui getOwner() {
+    MainGui getMainOwner() {
         return owner;
     }
     

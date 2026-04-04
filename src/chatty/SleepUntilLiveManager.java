@@ -117,9 +117,9 @@ public class SleepUntilLiveManager {
                 return "Sleep-Until-Live: disabled";
             }
             if (activatedStreamer != null) {
-                return "Auto-Reply active \u2014 " + activatedStreamer + " is live";
+                return "Watching: " + activatedStreamer;
             }
-            StringBuilder sb = new StringBuilder("Watching: ");
+            StringBuilder sb = new StringBuilder("Monitoring: ");
             for (int i = 0; i < pairs.size(); i++) {
                 if (i > 0) {
                     sb.append(", ");

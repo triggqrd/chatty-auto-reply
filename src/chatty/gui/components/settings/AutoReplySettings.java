@@ -7,6 +7,7 @@ import chatty.AutoReplyManager.AutoReplyTrigger;
 import chatty.AutoReplyManager.PatternType;
 import chatty.AutoReplyManager.ReplySelection;
 import chatty.Helper;
+import chatty.SleepUntilLiveManager;
 import chatty.gui.GuiUtil;
 import chatty.lang.Language;
 import chatty.util.StringUtil;
@@ -42,6 +43,7 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -71,11 +73,13 @@ public class AutoReplySettings extends SettingsPanel {
     private final JTextField sequentialChannelField = new JTextField();
     private final JButton resetAllSequentialButton = new JButton(Language.getString("settings.autoReply.sequential.resetAll"));
     private AutoReplyManager.SequentialProgressListener sequentialProgressListener;
+    private final SleepUntilLiveSettings sleepUntilLiveSettings;
 
     public AutoReplySettings(SettingsDialog dialog, AutoReplyManager autoReplyManager) {
         super(true);
         this.dialog = dialog;
         this.autoReplyManager = autoReplyManager;
+        this.sleepUntilLiveSettings = new SleepUntilLiveSettings(dialog, null, autoReplyManager);
         buildUi();
         installListeners();
         updateActiveProfileCombo();
@@ -164,6 +168,15 @@ public class AutoReplySettings extends SettingsPanel {
         contentConstraints.gridx = 1;
         contentConstraints.weightx = 0.78;
         content.add(triggersPanel, contentConstraints);
+
+        // Sleep-Until-Live section embedded at bottom
+        sleepUntilLiveSettings.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createTitledBorder("Sleep Until Live"),
+                BorderFactory.createEmptyBorder(2, 2, 5, 2)));
+        GridBagConstraints sleepGbc = getGbc(2);
+        sleepGbc.fill = GridBagConstraints.HORIZONTAL;
+        sleepGbc.weighty = 0;
+        addPanel(sleepUntilLiveSettings, sleepGbc);
     }
 
     private JPanel createProfilesPanel() {
@@ -309,7 +322,9 @@ public class AutoReplySettings extends SettingsPanel {
             }
         });
 
-        sequentialChannelField.getDocument().addDocumentListener(documentListener(this::refreshSequentialIndicators));
+        Timer channelDebounce = new Timer(300, e -> refreshSequentialIndicators());
+        channelDebounce.setRepeats(false);
+        sequentialChannelField.getDocument().addDocumentListener(documentListener(channelDebounce::restart));
 
         defaultSoundCombo.addActionListener(e -> updateDefaultSound());
         installComboEditorListener(defaultSoundCombo, this::updateDefaultSound);
@@ -391,6 +406,14 @@ public class AutoReplySettings extends SettingsPanel {
             config.setActiveProfileId(active.id);
         }
         return config.copy();
+    }
+
+    public void setSleepConfig(SleepUntilLiveManager.Config sleepConfig) {
+        sleepUntilLiveSettings.setData(sleepConfig);
+    }
+
+    public SleepUntilLiveManager.Config getSleepConfig() {
+        return sleepUntilLiveSettings.getData();
     }
 
     private void addProfile() {
@@ -540,10 +563,10 @@ public class AutoReplySettings extends SettingsPanel {
     }
 
     private void initSequentialChannel() {
-        if (dialog == null || dialog.getOwner() == null) {
+        if (dialog == null || dialog.getMainOwner() == null) {
             return;
         }
-        chatty.Room activeRoom = dialog.getOwner().getActiveRoom();
+        chatty.Room activeRoom = dialog.getMainOwner().getActiveRoom();
         if (activeRoom == null) {
             return;
         }
@@ -823,10 +846,14 @@ public class AutoReplySettings extends SettingsPanel {
             repliesArea = new JTextArea(trigger.getReply(), 3, 20);
             repliesArea.setLineWrap(true);
             repliesArea.setWrapStyleWord(true);
-            repliesArea.getDocument().addDocumentListener(documentListener(() -> {
-                trigger.setReply(repliesArea.getText());
+            Timer replyDebounce = new Timer(300, e -> {
                 refreshValidation();
                 updateSequentialIndicator();
+            });
+            replyDebounce.setRepeats(false);
+            repliesArea.getDocument().addDocumentListener(documentListener(() -> {
+                trigger.setReply(repliesArea.getText());
+                replyDebounce.restart();
             }));
             JScrollPane repliesScroll = new JScrollPane(repliesArea);
             repliesScroll.setPreferredSize(new Dimension(220, 70));

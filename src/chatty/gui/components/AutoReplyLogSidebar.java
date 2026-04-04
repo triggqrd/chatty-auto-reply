@@ -13,21 +13,29 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextField;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 
 /**
  * Sidebar widget showing recent auto-reply activity with per-day headers.
@@ -35,11 +43,16 @@ import javax.swing.border.EmptyBorder;
 public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Listener {
 
     private static final DateTimeFormatter HEADER_FORMATTER = DateTimeFormatter.ofPattern("EEEE, MMMM d, uuuu");
+    private static final String ALL_CHANNELS_OPTION = "All Channels";
 
     private final AutoReplyLogStore store;
     private final DefaultListModel<LogListItem> model = new DefaultListModel<>();
     private final JList<LogListItem> list = new JList<>(model);
+    private final JComboBox<String> channelSelector = new JComboBox<>();
+    private final JTextField searchField = new JTextField();
     private boolean listening;
+    private boolean updatingChannels;
+    private List<AutoReplyLogEntry> lastEntries = new ArrayList<>();
 
     public AutoReplyLogSidebar(AutoReplyLogStore store) {
         this.store = store;
@@ -61,6 +74,23 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
         controls.add(clearButton);
         header.add(controls, BorderLayout.EAST);
 
+        JPanel topPanel = new JPanel();
+        topPanel.setLayout(new BoxLayout(topPanel, BoxLayout.Y_AXIS));
+        topPanel.setOpaque(false);
+        topPanel.add(header);
+
+        JPanel searchPanel = new JPanel(new BorderLayout());
+        searchPanel.setOpaque(false);
+        searchPanel.setBorder(new EmptyBorder(0, 8, 6, 8));
+        searchField.putClientProperty("JTextField.placeholderText", "Search log...");
+        searchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { rebuild(lastEntries); }
+            @Override public void removeUpdate(DocumentEvent e) { rebuild(lastEntries); }
+            @Override public void changedUpdate(DocumentEvent e) { rebuild(lastEntries); }
+        });
+        searchPanel.add(searchField, BorderLayout.CENTER);
+        topPanel.add(searchPanel);
+
         list.setCellRenderer(new LogListRenderer());
         list.setFocusable(false);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -70,7 +100,7 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.getVerticalScrollBar().setUnitIncrement(20);
 
-        add(header, BorderLayout.NORTH);
+        add(topPanel, BorderLayout.NORTH);
         add(scroll, BorderLayout.CENTER);
 
         setPreferredSize(new Dimension(300, 360));
@@ -96,18 +126,26 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
 
     @Override
     public void onLogUpdated(List<AutoReplyLogEntry> entries, AutoReplyLogEntry newEntry) {
-        if (newEntry == null) {
-            List<AutoReplyLogEntry> snapshot = new ArrayList<>(entries);
-            SwingUtilities.invokeLater(() -> rebuild(snapshot));
-        } else {
-            SwingUtilities.invokeLater(() -> appendEntry(newEntry));
-        }
+        List<AutoReplyLogEntry> snapshot = new ArrayList<>(entries);
+        SwingUtilities.invokeLater(() -> {
+            lastEntries = snapshot;
+            rebuild(snapshot);
+        });
     }
 
     private void rebuild(List<AutoReplyLogEntry> entries) {
+        updateChannelSelector(entries);
+        String filterChannel = getSelectedChannel();
+        String searchText = searchField.getText().trim().toLowerCase(java.util.Locale.ENGLISH);
         model.clear();
         LocalDate lastDate = null;
         for (AutoReplyLogEntry entry : entries) {
+            if (filterChannel != null && !entry.getChannel().equalsIgnoreCase(filterChannel)) {
+                continue;
+            }
+            if (!searchText.isEmpty() && !matchesSearch(entry, searchText)) {
+                continue;
+            }
             LocalDate date = Instant.ofEpochMilli(entry.getDisplayTimeMillis())
                     .atZone(ZoneId.systemDefault())
                     .toLocalDate();
@@ -124,30 +162,60 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
         }
     }
 
-    private void appendEntry(AutoReplyLogEntry entry) {
-        LocalDate date = Instant.ofEpochMilli(entry.getDisplayTimeMillis())
-                .atZone(ZoneId.systemDefault())
-                .toLocalDate();
+    private boolean matchesSearch(AutoReplyLogEntry entry, String searchText) {
+        return entry.getTrigger().toLowerCase(java.util.Locale.ENGLISH).contains(searchText)
+                || entry.getReply().toLowerCase(java.util.Locale.ENGLISH).contains(searchText)
+                || entry.getProfile().toLowerCase(java.util.Locale.ENGLISH).contains(searchText)
+                || entry.getChannel().toLowerCase(java.util.Locale.ENGLISH).contains(searchText);
+    }
 
-        // Find date of last non-header item in model
-        LocalDate lastDate = null;
-        for (int i = model.getSize() - 1; i >= 0; i--) {
-            LogListItem item = model.getElementAt(i);
-            if (!item.header && item.entry != null) {
-                lastDate = Instant.ofEpochMilli(item.entry.getDisplayTimeMillis())
-                        .atZone(ZoneId.systemDefault())
-                        .toLocalDate();
-                break;
+    private void updateChannelSelector(List<AutoReplyLogEntry> entries) {
+        updatingChannels = true;
+        Map<String, String> channels = new LinkedHashMap<>();
+        for (AutoReplyLogEntry entry : entries) {
+            String channel = entry.getChannel();
+            if (channel != null && !channel.isEmpty()) {
+                channels.putIfAbsent(channel.toLowerCase(), channel);
+            }
+        }
+        Object previous = channelSelector.getSelectedItem();
+        Set<String> seen = new LinkedHashSet<>();
+
+        channelSelector.removeAllItems();
+        channelSelector.addItem(ALL_CHANNELS_OPTION);
+        for (String key : channels.keySet()) {
+            String channel = channels.get(key);
+            if (seen.add(channel)) {
+                channelSelector.addItem(channel);
             }
         }
 
-        if (!date.equals(lastDate)) {
-            model.addElement(LogListItem.header(date.format(HEADER_FORMATTER)));
+        if (previous != null && hasChannel(previous.toString(), channels)) {
+            channelSelector.setSelectedItem(previous.toString());
         }
-        model.addElement(LogListItem.entry(entry));
-        int lastIndex = model.getSize() - 1;
-        list.ensureIndexIsVisible(lastIndex);
-        list.setSelectedIndex(lastIndex);
+        else {
+            channelSelector.setSelectedItem(ALL_CHANNELS_OPTION);
+        }
+        updatingChannels = false;
+    }
+
+    private boolean hasChannel(String channel, Map<String, String> channels) {
+        if (channel == null) {
+            return false;
+        }
+        return channels.containsKey(channel.toLowerCase());
+    }
+
+    private String getSelectedChannel() {
+        Object selected = channelSelector.getSelectedItem();
+        if (selected == null) {
+            return null;
+        }
+        String value = selected.toString();
+        if (ALL_CHANNELS_OPTION.equals(value)) {
+            return null;
+        }
+        return value;
     }
 
     private static class LogListItem {

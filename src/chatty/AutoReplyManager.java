@@ -119,11 +119,12 @@ public class AutoReplyManager {
                 return;
             }
             if (update.getReply() == null && update.getIndex() == 0) {
-                settings.mapRemove(SETTING_SEQUENTIAL_PROGRESS, key);
+                progress.remove(key);
             }
             else {
-                settings.mapPut(SETTING_SEQUENTIAL_PROGRESS, key, toSequentialProgressMap(update));
+                progress.put(key, toSequentialProgressMap(update));
             }
+            settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
             settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
             persistSequentialProgress();
         }
@@ -137,8 +138,10 @@ public class AutoReplyManager {
         }
         boolean changed;
         synchronized (lock) {
-            changed = settings.mapRemove(SETTING_SEQUENTIAL_PROGRESS, key) != null;
+            Map<String, Object> progress = getSequentialProgressMap();
+            changed = progress.remove(key) != null;
             if (changed) {
+                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
                 settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
                 persistSequentialProgress();
             }
@@ -153,7 +156,8 @@ public class AutoReplyManager {
         synchronized (lock) {
             Map<String, Object> progress = getSequentialProgressMap();
             if (!progress.isEmpty()) {
-                settings.mapClear(SETTING_SEQUENTIAL_PROGRESS);
+                progress.clear();
+                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
                 settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
                 persistSequentialProgress();
                 changed = true;
@@ -172,22 +176,14 @@ public class AutoReplyManager {
             }
             boolean changed;
             if (activeTriggerIds == null || activeTriggerIds.isEmpty()) {
-                settings.mapClear(SETTING_SEQUENTIAL_PROGRESS);
-                changed = true;
+                changed = !progress.isEmpty();
+                progress.clear();
             }
             else {
-                Map<String, Object> filtered = new java.util.LinkedHashMap<>();
-                for (Map.Entry<String, Object> entry : progress.entrySet()) {
-                    if (activeTriggerIds.contains(extractTriggerId(entry.getKey()))) {
-                        filtered.put(entry.getKey(), entry.getValue());
-                    }
-                }
-                changed = filtered.size() != progress.size();
-                if (changed) {
-                    settings.putMap(SETTING_SEQUENTIAL_PROGRESS, filtered);
-                }
+                changed = progress.keySet().removeIf(key -> !activeTriggerIds.contains(extractTriggerId(key)));
             }
             if (changed) {
+                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
                 settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
                 persistSequentialProgress();
             }

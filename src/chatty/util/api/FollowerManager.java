@@ -28,7 +28,7 @@ import org.json.simple.parser.ParseException;
  *
  * @author tduva
  */
-public class FollowerManager {
+public class FollowerManager implements chatty.Suspendable {
     
     private static final Logger LOGGER = Logger.getLogger(FollowerManager.class.getName());
 
@@ -48,6 +48,8 @@ public class FollowerManager {
      * to not set the followers as new for the first request of a channel.
      */
     private final Set<String> requested = new HashSet<>();
+
+    private volatile boolean suspended;
     
     /**
      * Saves followers by name. Used to check if the same follower was already
@@ -127,7 +129,7 @@ public class FollowerManager {
      * @param forceRefresh
      */
     protected synchronized void request(String streamName, boolean forceRefresh) {
-        if (streamName == null || streamName.isEmpty()) {
+        if (suspended || streamName == null || streamName.isEmpty()) {
             return;
         }
         final String stream = StringUtil.toLowerCase(streamName);
@@ -519,5 +521,14 @@ public class FollowerManager {
     public static boolean forceNewFollowsApi() {
         return Debugging.isEnabled("newfollowerapi") || Instant.now().isAfter(OLD_FOLLOW_API_OFF);
     }
-    
+
+    @Override
+    public void setSuspended(boolean suspended) {
+        this.suspended = suspended;
+    }
+
+    @Override
+    public boolean isSuspended() {
+        return suspended;
+    }
 }

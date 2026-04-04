@@ -199,6 +199,7 @@ public class TwitchClient {
     
     private final SendMessageManager sendMessageManager;
     private AutoReplyService autoReplyService;
+    private SleepUntilLiveManager sleepUntilLiveManager;
     
     /**
      * Holds the UserManager instance, which manages all the user objects.
@@ -394,15 +395,16 @@ public class TwitchClient {
         g = new MainGui(this);
         g.loadSettings();
         emotesetManager = new EmotesetManager(api, g, settings);
-        g.showGui();
-        
+
         autoModCommandHelper = new AutoModCommandHelper(g, api);
         sendMessageManager = new SendMessageManager(api, g);
         autoReplyService = new AutoReplyService(this, g, g.getAutoReplyManager());
-        
+        sleepUntilLiveManager = new SleepUntilLiveManager(this, g.getAutoReplyManager(), settings);
+        g.setSleepUntilLiveManager(sleepUntilLiveManager);
+
         // Wire up auto-reply logging UI
         g.registerAutoReplyLogListener();
-        
+
         timerCommand = new TimerCommand(settings, new TimerCommand.TimerAction() {
             @Override
             public void performAction(String command, String chan, Parameters parameters, Set<TimerCommand.Option> options) {
@@ -424,6 +426,10 @@ public class TwitchClient {
                 g.printTimerLog(line);
             }
         });
+
+        // Show GUI after all fields are initialized, since createGui() on the
+        // EDT can call client.init() which depends on timerCommand etc.
+        g.showGui();
         
         if (Chatty.DEBUG) {
             Room testRoom =  Room.createRegular("");
@@ -505,6 +511,24 @@ public class TwitchClient {
         }
     }
     
+    /**
+     * Enters or exits low-power tray mode.  When suspended, non-essential
+     * background tasks (stream info, emotes, followers, user cache cleanup)
+     * are paused.  IRC, auto-reply, sleep-until-live, and EventSub keep
+     * running normally.
+     */
+    public void setSuspended(boolean suspended) {
+        api.setSuspended(suspended);
+        c.users.setSuspended(suspended);
+        if (suspended) {
+            try {
+                settings.saveSettingsToJson(false);
+            } catch (Exception ex) {
+                LOGGER.log(java.util.logging.Level.WARNING, "Failed to save settings on suspend", ex);
+            }
+        }
+    }
+
     public void init() {
         LOGGER.info("GUI shown");
         Splash.closeSplashScreen();
@@ -3398,6 +3422,9 @@ public class TwitchClient {
         if (autoReplyService != null) {
             autoReplyService.shutdown();
         }
+        if (sleepUntilLiveManager != null) {
+            sleepUntilLiveManager.shutdown();
+        }
         c.disconnect();
         frankerFaceZ.disconnectWs();
         eventSub.disconnect();
@@ -3958,6 +3985,10 @@ public class TwitchClient {
 
     public AutoReplyService getAutoReplyService() {
         return autoReplyService;
+    }
+
+    public SleepUntilLiveManager getSleepUntilLiveManager() {
+        return sleepUntilLiveManager;
     }
 
     private class ChannelStateUpdater implements ChannelStateListener {        @Override

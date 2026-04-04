@@ -31,7 +31,7 @@ public class AutoReplySequentialProgressTest {
         settings.saveSettingsToJson(true);
 
         String triggerId = config.getProfiles().get(0).getTriggers().get(0).getId();
-        manager.storeSequentialReplyIndex(triggerId, 1);
+        manager.storeSequentialProgress("#testchannel", triggerId, 1, "second");
 
         FileManager reloadFileManager = new FileManager(basePath, basePath.resolve("backup"));
         reloadFileManager.add("settings", "settings.json", false, null);
@@ -40,7 +40,8 @@ public class AutoReplySequentialProgressTest {
         reloadedSettings.loadSettingsFromJson();
         AutoReplyManager reloadedManager = new AutoReplyManager(reloadedSettings);
 
-        assertEquals(1, reloadedManager.getSequentialReplyIndex(triggerId));
+        AutoReplyManager.SequentialProgress progress = reloadedManager.getSequentialProgress("#testchannel", triggerId);
+        assertEquals(1, progress.getIndex());
     }
 
     private static AutoReplyConfig createSequentialConfig() {
@@ -64,6 +65,6 @@ public class AutoReplySequentialProgressTest {
         settings.addBoolean("autoReplyDefaultNotification", false);
         settings.addString("autoReplyDefaultSound", "");
         settings.addBoolean("autoReplyEnabled", true);
-        settings.addMap("autoReplySequentialProgress", new java.util.HashMap<>(), Setting.LONG);
+        settings.addMap("autoReplySequentialProgress", new java.util.HashMap<>(), Setting.MAP);
     }
 }

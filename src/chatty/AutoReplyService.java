@@ -63,6 +63,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
 
     private final Map<String, TriggerState> stateById = new ConcurrentHashMap<>();
     private List<PreparedTrigger> triggers = Collections.emptyList();
+    private volatile PreparedTrigger[] triggersSnapshot = new PreparedTrigger[0];
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(new TriggerThreadFactory());
 
     private boolean selfIgnore = true;
@@ -111,7 +112,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         boolean autoEnabled;
 
         synchronized (lock) {
-            activeTriggers = triggers.toArray(new PreparedTrigger[0]);
+            activeTriggers = triggersSnapshot;
             ignoreSelf = selfIgnore;
             globalAvailable = nextGlobalAvailable;
             autoEnabled = enabled;
@@ -126,7 +127,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         }
 
         final long now = System.currentTimeMillis();
-        MatchContext context = createContext(text, tags);
+        MatchContext context = createContext(text);
 
         for (PreparedTrigger trigger : activeTriggers) {
             if (!trigger.matchesAuthor(user.getName())) {
@@ -146,7 +147,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             }
 
             state.recordMatch(user.getName(), now, trigger.requiredMentionsPerUser,
-                    trigger.timeWindowMillis, context.recipientMention, context.directMention);
+                    trigger.timeWindowMillis);
 
             if (!state.isReady(trigger.requiredUniqueUsers, trigger.requiredMentionsPerUser, trigger.timeWindowMillis, now)) {
                 continue;
@@ -161,11 +162,6 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             }
 
             String reply = trigger.chooseReply(state, channel);
-            if (StringUtil.isNullOrEmpty(reply)) {
-                state.reset();
-                continue;
-            }
-
             scheduleAutoReply(trigger, state, channel, reply, user.getName(), now);
             break;
         }
@@ -208,6 +204,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
     }
 
     private void handlePostSend(PreparedTrigger trigger, TriggerState state, long scheduledTime, String channel, String reply, String user, long matchedAtMillis, long sentAtMillis) {
+        AutoReplyManager.SequentialProgress progressToStore = null;
         synchronized (lock) {
             state.reset();
             state.markCooldown(scheduledTime + trigger.cooldownMillis);
@@ -215,9 +212,11 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             nextGlobalAvailable = Math.max(nextGlobalAvailable, scheduledTime + cooldown);
             trigger.recordSuccessfulSend(state, channel);
             if (trigger.replySelection == ReplySelection.SEQUENTIAL) {
-                AutoReplyManager.SequentialProgress progress = state.getSequentialProgress(channel, trigger.replies);
-                manager.storeSequentialProgress(channel, trigger.id, progress.getIndex(), progress.getReply());
+                progressToStore = state.getSequentialProgress(channel, trigger.replies);
             }
+        }
+        if (progressToStore != null) {
+            manager.storeSequentialProgress(channel, trigger.id, progressToStore.getIndex(), progressToStore.getReply());
         }
         if (trigger.shouldNotify(defaultNotification)) {
             gui.printSystem(trigger.buildNotificationMessage());
@@ -309,6 +308,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         long globalCooldown = Math.max(config.getGlobalCooldown(), COOLDOWN_SEC);
         synchronized (lock) {
             triggers = prepared;
+            triggersSnapshot = prepared.toArray(new PreparedTrigger[0]);
             selfIgnore = config.isSelfIgnore();
             defaultNotification = config.isDefaultNotification();
             defaultSound = config.getDefaultSound();
@@ -353,25 +353,8 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         }
     }
 
-    private MatchContext createContext(String text, MsgTags tags) {
-        String safeText = text == null ? "" : text;
-        String ownUsername = client.getUsername();
-        boolean recipientMention = false;
-        boolean directMention = false;
-        if (!StringUtil.isNullOrEmpty(ownUsername)) {
-            if (tags != null) {
-                String target = tags.get("reply-parent-user-login");
-                if (!StringUtil.isNullOrEmpty(target) && target.equalsIgnoreCase(ownUsername)) {
-                    recipientMention = true;
-                }
-            }
-            String lowerText = safeText.toLowerCase(Locale.ENGLISH);
-            String usernameLower = ownUsername.toLowerCase(Locale.ENGLISH);
-            if (lowerText.contains("@" + usernameLower)) {
-                directMention = true;
-            }
-        }
-        return new MatchContext(safeText, recipientMention, directMention);
+    private MatchContext createContext(String text) {
+        return new MatchContext(text == null ? "" : text);
     }
 
     private void rollbackGlobalCooldown(TriggerState state) {
@@ -519,10 +502,9 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             if (normalizedText.contains(plainPattern)) {
                 return true;
             }
-            if (plainPattern.contains("@")) {
-                String patternNoAt = normalizeBasic(plainPattern.replace("@", ""));
-                String textNoAt = normalizeBasic(context.text.replace("@", ""));
-                return !patternNoAt.isEmpty() && textNoAt.contains(patternNoAt);
+            if (plainPattern.startsWith("@")) {
+                String patternNoAt = plainPattern.substring(1);
+                return !patternNoAt.isEmpty() && normalizedText.contains(patternNoAt);
             }
             return false;
         }
@@ -587,17 +569,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         }
 
         private static List<String> parseReplies(String text) {
-            if (StringUtil.isNullOrEmpty(text)) {
-                return Collections.emptyList();
-            }
-            List<String> result = new ArrayList<>();
-            for (String line : StringUtil.splitLines(text)) {
-                String trimmed = line.trim();
-                if (!trimmed.isEmpty()) {
-                    result.add(trimmed);
-                }
-            }
-            return result;
+            return AutoReplyManager.parseReplies(text);
         }
 
         private static String normalizeBasic(String input) {
@@ -609,13 +581,9 @@ public class AutoReplyService implements AutoReplyManager.Listener {
     private static final class MatchContext {
 
         final String text;
-        final boolean recipientMention;
-        final boolean directMention;
 
-        MatchContext(String text, boolean recipientMention, boolean directMention) {
+        MatchContext(String text) {
             this.text = text;
-            this.recipientMention = recipientMention;
-            this.directMention = directMention;
         }
     }
 
@@ -632,15 +600,14 @@ public class AutoReplyService implements AutoReplyManager.Listener {
          */
         private final Map<String, AutoReplyManager.SequentialProgress> sequentialProgressByChannel = new HashMap<>();
 
-        private void recordMatch(String user, long timestamp, long requiredMentions, long windowMillis,
-                boolean recipientMention, boolean directMention) {
+        private synchronized void recordMatch(String user, long timestamp, long requiredMentions, long windowMillis) {
             String key = user.toLowerCase(Locale.ENGLISH);
             Deque<MatchEntry> entries = matches.computeIfAbsent(key, k -> new ArrayDeque<>());
-            entries.addLast(new MatchEntry(timestamp, recipientMention, directMention));
+            entries.addLast(new MatchEntry(timestamp));
             pruneEntries(entries, timestamp, requiredMentions, windowMillis);
         }
 
-        private boolean isReady(long requiredUsers, long requiredMentions, long windowMillis, long now) {
+        private synchronized boolean isReady(long requiredUsers, long requiredMentions, long windowMillis, long now) {
             pruneAll(now, requiredMentions, windowMillis);
             int matchesFound = 0;
             for (Deque<MatchEntry> entries : matches.values()) {
@@ -659,11 +626,11 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             return false;
         }
 
-        private boolean isCooldownComplete(long now) {
+        private synchronized boolean isCooldownComplete(long now) {
             return !pending && now >= nextAvailableTime;
         }
 
-        private void markPending(long scheduledTime, long cooldownMillis, long globalReservation, long previousGlobal) {
+        private synchronized void markPending(long scheduledTime, long cooldownMillis, long globalReservation, long previousGlobal) {
             pending = true;
             long next = cooldownMillis > 0 ? scheduledTime + cooldownMillis : scheduledTime;
             nextAvailableTime = Math.max(nextAvailableTime, next);
@@ -671,18 +638,18 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             pendingGlobalPrevious = previousGlobal;
         }
 
-        private void markCooldown(long timestamp) {
+        private synchronized void markCooldown(long timestamp) {
             nextAvailableTime = Math.max(nextAvailableTime, timestamp);
             pending = false;
             pendingGlobalReservation = null;
             pendingGlobalPrevious = null;
         }
 
-        private void reset() {
+        private synchronized void reset() {
             matches.clear();
         }
 
-        private void ensureSequentialProgress(String channel, String triggerId, AutoReplyManager manager) {
+        private synchronized void ensureSequentialProgress(String channel, String triggerId, AutoReplyManager manager) {
             if (StringUtil.isNullOrEmpty(channel)) {
                 return;
             }
@@ -690,7 +657,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             sequentialProgressByChannel.put(channel, stored);
         }
 
-        private AutoReplyManager.SequentialProgress getSequentialProgress(String channel, List<String> replies) {
+        private synchronized AutoReplyManager.SequentialProgress getSequentialProgress(String channel, List<String> replies) {
             if (StringUtil.isNullOrEmpty(channel)) {
                 return AutoReplyManager.normalizeSequentialProgress(null, replies);
             }
@@ -700,12 +667,12 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             return normalized;
         }
 
-        private int getCurrentSequentialIndex(String channel, List<String> replies) {
+        private synchronized int getCurrentSequentialIndex(String channel, List<String> replies) {
             AutoReplyManager.SequentialProgress progress = getSequentialProgress(channel, replies);
             return progress.getIndex();
         }
 
-        private void advanceSequentialIndex(String channel, List<String> replies, boolean loop) {
+        private synchronized void advanceSequentialIndex(String channel, List<String> replies, boolean loop) {
             if (StringUtil.isNullOrEmpty(channel)) {
                 return;
             }
@@ -729,17 +696,17 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             sequentialProgressByChannel.put(channel, new AutoReplyManager.SequentialProgress(index, reply));
         }
 
-        private void cancelPending() {
+        private synchronized void cancelPending() {
             pending = false;
             pendingGlobalReservation = null;
             pendingGlobalPrevious = null;
         }
 
-        private Long getPendingGlobalReservation() {
+        private synchronized Long getPendingGlobalReservation() {
             return pendingGlobalReservation;
         }
 
-        private Long getPendingGlobalPrevious() {
+        private synchronized Long getPendingGlobalPrevious() {
             return pendingGlobalPrevious;
         }
 
@@ -780,13 +747,9 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         private static final class MatchEntry {
 
             final long timestamp;
-            final boolean recipientMention;
-            final boolean directMention;
 
-            MatchEntry(long timestamp, boolean recipientMention, boolean directMention) {
+            MatchEntry(long timestamp) {
                 this.timestamp = timestamp;
-                this.recipientMention = recipientMention;
-                this.directMention = directMention;
             }
         }
     }

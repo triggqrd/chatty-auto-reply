@@ -57,15 +57,18 @@ public class AutoReplyStatusIndicator extends JPanel {
 
     public void refresh(AutoReplyConfig config) {
         updating = true;
-        boolean isEnabled = config == null || config.isEnabled();
-        toggle.setSelected(isEnabled);
-        toggle.setText(isEnabled ? "Auto Reply On" : "Auto Reply Off");
-        toggle.setToolTipText(isEnabled ? "Disable auto reply" : "Enable auto reply");
+        try {
+            boolean isEnabled = config == null || config.isEnabled();
+            toggle.setSelected(isEnabled);
+            toggle.setText(isEnabled ? "Auto Reply On" : "Auto Reply Off");
+            toggle.setToolTipText(isEnabled ? "Disable auto reply" : "Enable auto reply");
 
-        profileLabel.setText(buildProfileText(config));
-        profileLabel.setToolTipText("Click to configure auto reply");
-        profileLabel.setBackground(isEnabled ? new Color(0x3C, 0x50, 0x3F) : new Color(0x55, 0x55, 0x55));
-        updating = false;
+            profileLabel.setText(buildProfileText(config));
+            profileLabel.setToolTipText("Click to configure auto reply");
+            profileLabel.setBackground(isEnabled ? new Color(0x3C, 0x50, 0x3F) : new Color(0x55, 0x55, 0x55));
+        } finally {
+            updating = false;
+        }
     }
 
     public void setToggleHandler(Consumer<Boolean> handler) {

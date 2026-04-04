@@ -275,7 +275,8 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
             String trigger = Helper.htmlspecialchars_encode(entry.getTrigger());
             String profile = Helper.htmlspecialchars_encode(entry.getProfile());
             String channel = Helper.htmlspecialchars_encode(entry.getChannel());
-            String channelLabel = channel.isEmpty() ? "" : " • #" + channel;
+            // channel already includes the # prefix (e.g. "#streamer")
+            String channelLabel = channel.isEmpty() ? "" : " • " + channel;
             String reply = Helper.htmlspecialchars_encode(entry.getReply());
 
             titleLabel.setText(String.format(

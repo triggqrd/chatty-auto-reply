@@ -26,7 +26,8 @@ public class TrayIconManager {
     private final SystemTray tray;
     private final TrayIcon trayIcon;
     private final PopupMenu popup;
-    
+    private MenuItem statusItem;
+
     private boolean iconAdded;
     
     public TrayIconManager() {
@@ -34,6 +35,11 @@ public class TrayIconManager {
             tray = SystemTray.getSystemTray();
             
             popup = new PopupMenu();
+            // Status display (non-clickable, informational)
+            statusItem = new MenuItem("Idle");
+            statusItem.setEnabled(false);
+            popup.add(statusItem);
+            popup.addSeparator();
             MenuItem showItem = new MenuItem(Language.getString("trayCm.show"));
             showItem.setActionCommand("show");
             popup.add(showItem);
@@ -154,6 +160,18 @@ public class TrayIconManager {
         return false;
     }
     
+    /**
+     * Updates the informational status item shown at the top of the tray
+     * popup menu. Does nothing if the tray is not available.
+     *
+     * @param text Status text to display
+     */
+    public void setStatusText(String text) {
+        if (statusItem != null) {
+            statusItem.setLabel(text != null ? text : "Idle");
+        }
+    }
+
     /**
      * Adds or removes the tray icon. If the icon is already visible, then
      * setting is as visible does nothing (and the same applies for making it

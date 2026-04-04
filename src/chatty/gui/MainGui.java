@@ -190,10 +190,12 @@ public class MainGui extends JFrame implements Runnable {
     private final AutoReplyManager autoReplyManager;
     private final AutoReplyLogStore autoReplyLogStore;
     private boolean autoReplyListenersRegistered;
+    private chatty.SleepUntilLiveManager sleepUntilLiveManager;
     private final Set<AutoReplyStatusIndicator> autoReplyIndicators = Collections.newSetFromMap(new WeakHashMap<>());
     private final MsgColorManager msgColorManager;
     private StyleManager styleManager;
     private TrayIconManager trayIcon;
+    private javax.swing.Timer guiStateTimer;
     private final StateUpdater state = new StateUpdater();
     private WindowStateManager windowStateManager;
     protected DockedDialogManager dockedDialogs;
@@ -333,7 +335,7 @@ public class MainGui extends JFrame implements Runnable {
         
         moderationLog = new ModerationLog(this, dockedDialogs);
 autoModDialog = new AutoModDialog(this, client.api, client, dockedDialogs);
-autoReplyLogDialog = new AutoReplyLogDialog(this, dockedDialogs);
+autoReplyLogDialog = new AutoReplyLogDialog(this, dockedDialogs, autoReplyLogStore);
 
 // Show the Auto Reply Log docked panel by default
 autoReplyLogDialog.setVisible(true);
@@ -4714,11 +4716,11 @@ EventLog.setMain(eventLog);
     
     public void startUpdatingState() {
         state.update(false);
-        javax.swing.Timer timer = new javax.swing.Timer(5000, e -> {
+        guiStateTimer = new javax.swing.Timer(5000, e -> {
             state.update(false);
         });
-        timer.setRepeats(true);
-        timer.start();
+        guiStateTimer.setRepeats(true);
+        guiStateTimer.start();
     }
     
     /**
@@ -5829,6 +5831,16 @@ EventLog.setMain(eventLog);
         return autoReplyManager;
     }
 
+    public chatty.SleepUntilLiveManager getSleepUntilLiveManager() {
+        return sleepUntilLiveManager;
+    }
+
+    public void setSleepUntilLiveManager(chatty.SleepUntilLiveManager manager) {
+        this.sleepUntilLiveManager = manager;
+        manager.addListener(status -> SwingUtilities.invokeLater(() -> updateTrayStatus()));
+        updateTrayStatus();
+    }
+
     public AutoReplyLogStore getAutoReplyLogStore() {
         return autoReplyLogStore;
     }
@@ -5903,6 +5915,7 @@ EventLog.setMain(eventLog);
                     if (client.settings.getBoolean("minimizeToTray")) {
                         minimizeToTray();
                     }
+                    enterPerformanceMode();
                 } else {
                     // Only cleanup from tray if not minimized, when minimized
                     // cleanup should never be done
@@ -5911,6 +5924,7 @@ EventLog.setMain(eventLog);
                         liveStreamsDialog.setVisible(true);
                         liveStreamsHidden = false;
                     }
+                    exitPerformanceMode();
                 }
             }
         }
@@ -5929,11 +5943,58 @@ EventLog.setMain(eventLog);
     
     /**
      * Checks if the main window is currently minimized.
-     * 
+     *
      * @return true if minimized, false otherwise
      */
     private boolean isMinimized() {
         return (getExtendedState() & ICONIFIED) == ICONIFIED;
+    }
+
+    /**
+     * Called when the window becomes iconified. Suppresses Swing repaints on
+     * the content pane (the window isn't visible so there's nothing to paint),
+     * shows the tray icon, suspends non-essential background tasks, and
+     * refreshes the tray status text.
+     *
+     * IRC, auto-reply, sleep-until-live, and EventSub keep running normally.
+     */
+    private void enterPerformanceMode() {
+        getContentPane().setIgnoreRepaint(true);
+        if (guiStateTimer != null) {
+            guiStateTimer.stop();
+        }
+        client.setSuspended(true);
+        if (trayIcon != null) {
+            trayIcon.setIconVisible(true);
+        }
+        updateTrayStatus();
+    }
+
+    /**
+     * Called when the window is restored from iconified state. Resumes
+     * suspended background tasks, re-enables repaints, and triggers a full
+     * repaint so the UI is fresh.
+     */
+    private void exitPerformanceMode() {
+        client.setSuspended(false);
+        if (guiStateTimer != null) {
+            guiStateTimer.start();
+        }
+        getContentPane().setIgnoreRepaint(false);
+        getContentPane().repaint();
+        updateTrayStatus();
+    }
+
+    /**
+     * Refreshes the tray icon tooltip and status menu item to reflect the
+     * current sleep-until-live state.
+     */
+    private void updateTrayStatus() {
+        if (sleepUntilLiveManager != null && trayIcon != null) {
+            String status = sleepUntilLiveManager.getStatusText();
+            trayIcon.setTooltipText("Chatty \u2014 " + status);
+            trayIcon.setStatusText(status);
+        }
     }
     
     private void minimizeToTray() {

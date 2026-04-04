@@ -200,7 +200,8 @@ public class AutoReplyManager {
             if (progress.isEmpty()) {
                 return;
             }
-            for (Map.Entry<String, Object> entry : progress.entrySet()) {
+            Map<String, Object> updated = new java.util.LinkedHashMap<>(progress);
+            for (Map.Entry<String, Object> entry : updated.entrySet()) {
                 String key = entry.getKey();
                 if (!triggerId.equals(extractTriggerId(key))) {
                     continue;
@@ -213,7 +214,7 @@ public class AutoReplyManager {
                 }
             }
             if (changed) {
-                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, progress);
+                settings.putMap(SETTING_SEQUENTIAL_PROGRESS, updated);
                 settings.setSettingChanged(SETTING_SEQUENTIAL_PROGRESS);
                 persistSequentialProgress();
             }
@@ -246,7 +247,7 @@ public class AutoReplyManager {
                 suppressReload = false;
             }
         }
-        notifyListeners(copy.copy());
+        notifyListeners(copy);
     }
 
     public void addSequentialProgressListener(SequentialProgressListener listener) {
@@ -270,7 +271,7 @@ public class AutoReplyManager {
     private void notifyListeners(AutoReplyConfig config) {
         for (Listener listener : listeners) {
             try {
-                listener.autoReplyConfigChanged(config.copy());
+                listener.autoReplyConfigChanged(config);
             }
             catch (Exception ex) {
                 LOGGER.log(Level.WARNING, "Error notifying auto reply listener", ex);
@@ -453,6 +454,24 @@ public class AutoReplyManager {
         return bestIndex >= 0 ? bestIndex : normalizedIndex;
     }
 
+    /**
+     * Splits a reply string into individual reply lines, trimming whitespace and
+     * skipping blank lines.  Shared by AutoReplySettings and AutoReplyService.
+     */
+    public static List<String> parseReplies(String text) {
+        if (StringUtil.isNullOrEmpty(text)) {
+            return Collections.emptyList();
+        }
+        List<String> result = new ArrayList<>();
+        for (String line : chatty.util.StringUtil.splitLines(text)) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty()) {
+                result.add(trimmed);
+            }
+        }
+        return result;
+    }
+
     public interface SequentialProgressListener {
         void sequentialProgressUpdated();
     }
@@ -613,21 +632,6 @@ public class AutoReplyManager {
             return Boolean.parseBoolean((String) value);
         }
         return defaultValue;
-    }
-
-    private static Map<String, String> toStringMap(Object value) {
-        if (!(value instanceof Map)) {
-            return new LinkedHashMap<>();
-        }
-        Map<String, String> result = new LinkedHashMap<>();
-        Map<?, ?> map = (Map<?, ?>) value;
-        for (Map.Entry<?, ?> entry : map.entrySet()) {
-            String key = normalize(entry.getKey());
-            if (!StringUtil.isNullOrEmpty(key)) {
-                result.put(key, entry.getValue() == null ? "" : entry.getValue().toString());
-            }
-        }
-        return result;
     }
 
     private static List<String> toStringList(Object value) {

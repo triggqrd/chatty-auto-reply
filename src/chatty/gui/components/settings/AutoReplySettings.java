@@ -7,6 +7,7 @@ import chatty.AutoReplyManager.AutoReplyTrigger;
 import chatty.AutoReplyManager.PatternType;
 import chatty.AutoReplyManager.ReplySelection;
 import chatty.Helper;
+import chatty.SleepUntilLiveManager;
 import chatty.gui.GuiUtil;
 import chatty.lang.Language;
 import chatty.util.StringUtil;
@@ -71,18 +72,31 @@ public class AutoReplySettings extends SettingsPanel {
     private final JLabel validationLabel = new JLabel();
     private final JTextField sequentialChannelField = new JTextField();
     private final JButton resetAllSequentialButton = new JButton(Language.getString("settings.autoReply.sequential.resetAll"));
+    private AutoReplyManager.SequentialProgressListener sequentialProgressListener;
+    private final Timer validationDebounce;
+    private final SleepUntilLiveSettings sleepUntilLiveSettings;
 
     public AutoReplySettings(SettingsDialog dialog, AutoReplyManager autoReplyManager) {
         super(true);
         this.dialog = dialog;
         this.autoReplyManager = autoReplyManager;
+        this.sleepUntilLiveSettings = new SleepUntilLiveSettings(dialog, null, autoReplyManager);
+        this.validationDebounce = new Timer(150, e -> refreshValidationNow());
+        this.validationDebounce.setRepeats(false);
         buildUi();
         installListeners();
         updateActiveProfileCombo();
         validationLabel.setForeground(Color.GRAY);
         validationLabel.setText(Language.getString("settings.autoReply.triggers.help"));
         initSequentialChannel();
-        autoReplyManager.addSequentialProgressListener(this::refreshSequentialIndicators);
+        sequentialProgressListener = this::refreshSequentialIndicators;
+        autoReplyManager.addSequentialProgressListener(sequentialProgressListener);
+    }
+
+    @Override
+    public void removeNotify() {
+        autoReplyManager.removeSequentialProgressListener(sequentialProgressListener);
+        super.removeNotify();
     }
 
     private void buildUi() {
@@ -157,6 +171,15 @@ public class AutoReplySettings extends SettingsPanel {
         contentConstraints.gridx = 1;
         contentConstraints.weightx = 0.78;
         content.add(triggersPanel, contentConstraints);
+
+        // Sleep-Until-Live section embedded at bottom
+        sleepUntilLiveSettings.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createTitledBorder("Sleep Until Live"),
+                BorderFactory.createEmptyBorder(2, 2, 5, 2)));
+        GridBagConstraints sleepGbc = getGbc(2);
+        sleepGbc.fill = GridBagConstraints.HORIZONTAL;
+        sleepGbc.weighty = 0;
+        addPanel(sleepUntilLiveSettings, sleepGbc);
     }
 
     private JPanel createProfilesPanel() {
@@ -388,6 +411,14 @@ public class AutoReplySettings extends SettingsPanel {
         return config.copy();
     }
 
+    public void setSleepConfig(SleepUntilLiveManager.Config sleepConfig) {
+        sleepUntilLiveSettings.setData(sleepConfig);
+    }
+
+    public SleepUntilLiveManager.Config getSleepConfig() {
+        return sleepUntilLiveSettings.getData();
+    }
+
     private void addProfile() {
         String name = promptProfileName(null);
         if (name == null) {
@@ -503,6 +534,8 @@ public class AutoReplySettings extends SettingsPanel {
     }
 
     private void showProfile(AutoReplyProfile profile) {
+        // Hide during rebuild to prevent intermediate layout passes
+        triggerEditorsPanel.setVisible(false);
         triggerEditors.clear();
         triggerEditorsPanel.removeAll();
         if (profile != null) {
@@ -510,12 +543,17 @@ public class AutoReplySettings extends SettingsPanel {
                 addTriggerEditor(profile, trigger);
             }
         }
+        triggerEditorsPanel.setVisible(true);
         triggerEditorsPanel.revalidate();
         triggerEditorsPanel.repaint();
         refreshValidation();
     }
 
     private void refreshValidation() {
+        validationDebounce.restart();
+    }
+
+    private void refreshValidationNow() {
         AutoReplyProfile profile = profileList.getSelectedValue();
         if (profile == null) {
             validationLabel.setForeground(Color.GRAY);
@@ -538,7 +576,11 @@ public class AutoReplySettings extends SettingsPanel {
         if (dialog == null || dialog.getMainOwner() == null) {
             return;
         }
-        String channel = dialog.getMainOwner().getActiveRoom().getChannel();
+        chatty.Room activeRoom = dialog.getMainOwner().getActiveRoom();
+        if (activeRoom == null) {
+            return;
+        }
+        String channel = activeRoom.getChannel();
         if (!StringUtil.isNullOrEmpty(channel)) {
             sequentialChannelField.setText(channel);
         }
@@ -582,17 +624,7 @@ public class AutoReplySettings extends SettingsPanel {
     }
 
     private static List<String> parseReplies(String text) {
-        if (StringUtil.isNullOrEmpty(text)) {
-            return new ArrayList<>();
-        }
-        List<String> result = new ArrayList<>();
-        for (String line : StringUtil.splitLines(text)) {
-            String trimmed = line.trim();
-            if (!trimmed.isEmpty()) {
-                result.add(trimmed);
-            }
-        }
-        return result;
+        return new ArrayList<>(AutoReplyManager.parseReplies(text));
     }
 
     private String validateTrigger(AutoReplyTrigger trigger) {
@@ -995,7 +1027,9 @@ public class AutoReplySettings extends SettingsPanel {
             add(new JLabel(Language.getString("settings.autoReply.trigger.allowedAuthors")), gbc);
 
             allowField = new JTextField(String.join(", ", trigger.getAllowAuthors()));
-            allowField.getDocument().addDocumentListener(documentListener(() -> trigger.setAllowAuthors(parseAllowList(allowField.getText()))));
+            Timer allowDebounce = new Timer(250, e -> trigger.setAllowAuthors(parseAllowList(allowField.getText())));
+            allowDebounce.setRepeats(false);
+            allowField.getDocument().addDocumentListener(documentListener(allowDebounce::restart));
             gbc.gridx = 1;
             gbc.gridwidth = 2;
             gbc.weightx = 1;

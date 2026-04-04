@@ -14,7 +14,7 @@ import java.util.logging.Logger;
  * 
  * @author tduva
  */
-public class EmoticonManager2 {
+public class EmoticonManager2 implements chatty.Suspendable {
     
     private static final Logger LOGGER = Logger.getLogger(EmoticonManager2.class.getName());
     
@@ -33,6 +33,8 @@ public class EmoticonManager2 {
      * Reference to the Requests object to make API requests.
      */
     private final Requests requests;
+
+    private volatile boolean suspended;
     
     //-------
     // State
@@ -122,6 +124,9 @@ public class EmoticonManager2 {
      * Check if any emotesets should be requested, and request them.
      */
     private synchronized void checkRequest() {
+        if (suspended) {
+            return;
+        }
         //System.out.println("checkRequest"+pendingEmotesets+" "+requestedEmotesets);
         checkErrored();
         
@@ -183,5 +188,14 @@ public class EmoticonManager2 {
             pendingEmotesets.add(emoteset);
         }
     }
-    
+
+    @Override
+    public void setSuspended(boolean suspended) {
+        this.suspended = suspended;
+    }
+
+    @Override
+    public boolean isSuspended() {
+        return suspended;
+    }
 }

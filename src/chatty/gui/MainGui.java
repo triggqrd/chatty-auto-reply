@@ -5975,7 +5975,7 @@ EventLog.setMain(eventLog);
      * current sleep-until-live state.
      */
     private void updateTrayStatus() {
-        if (sleepUntilLiveManager != null) {
+        if (sleepUntilLiveManager != null && trayIcon != null) {
             String status = sleepUntilLiveManager.getStatusText();
             trayIcon.setTooltipText("Chatty \u2014 " + status);
             trayIcon.setStatusText(status);

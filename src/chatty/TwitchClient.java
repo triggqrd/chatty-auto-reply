@@ -395,8 +395,7 @@ public class TwitchClient {
         g = new MainGui(this);
         g.loadSettings();
         emotesetManager = new EmotesetManager(api, g, settings);
-        g.showGui();
-        
+
         autoModCommandHelper = new AutoModCommandHelper(g, api);
         sendMessageManager = new SendMessageManager(api, g);
         autoReplyService = new AutoReplyService(this, g, g.getAutoReplyManager());
@@ -405,7 +404,7 @@ public class TwitchClient {
 
         // Wire up auto-reply logging UI
         g.registerAutoReplyLogListener();
-        
+
         timerCommand = new TimerCommand(settings, new TimerCommand.TimerAction() {
             @Override
             public void performAction(String command, String chan, Parameters parameters, Set<TimerCommand.Option> options) {
@@ -427,6 +426,10 @@ public class TwitchClient {
                 g.printTimerLog(line);
             }
         });
+
+        // Show GUI after all fields are initialized, since createGui() on the
+        // EDT can call client.init() which depends on timerCommand etc.
+        g.showGui();
         
         if (Chatty.DEBUG) {
             Room testRoom =  Room.createRegular("");

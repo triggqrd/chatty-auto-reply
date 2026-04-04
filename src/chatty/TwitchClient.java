@@ -199,6 +199,7 @@ public class TwitchClient {
     
     private final SendMessageManager sendMessageManager;
     private AutoReplyService autoReplyService;
+    private SleepUntilLiveManager sleepUntilLiveManager;
     
     /**
      * Holds the UserManager instance, which manages all the user objects.
@@ -399,7 +400,9 @@ public class TwitchClient {
         autoModCommandHelper = new AutoModCommandHelper(g, api);
         sendMessageManager = new SendMessageManager(api, g);
         autoReplyService = new AutoReplyService(this, g, g.getAutoReplyManager());
-        
+        sleepUntilLiveManager = new SleepUntilLiveManager(this, g.getAutoReplyManager(), settings);
+        g.setSleepUntilLiveManager(sleepUntilLiveManager);
+
         // Wire up auto-reply logging UI
         g.registerAutoReplyLogListener();
         
@@ -3398,6 +3401,9 @@ public class TwitchClient {
         if (autoReplyService != null) {
             autoReplyService.shutdown();
         }
+        if (sleepUntilLiveManager != null) {
+            sleepUntilLiveManager.shutdown();
+        }
         c.disconnect();
         frankerFaceZ.disconnectWs();
         eventSub.disconnect();
@@ -3958,6 +3964,10 @@ public class TwitchClient {
 
     public AutoReplyService getAutoReplyService() {
         return autoReplyService;
+    }
+
+    public SleepUntilLiveManager getSleepUntilLiveManager() {
+        return sleepUntilLiveManager;
     }
 
     private class ChannelStateUpdater implements ChannelStateListener {        @Override

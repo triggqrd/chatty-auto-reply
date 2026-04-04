@@ -138,7 +138,7 @@ public class SettingsDialog extends JDialog implements ActionListener {
     
     private final MatchingPresets matchingPresets;
 
-    MainGui getOwner() {
+    public MainGui getOwner() {
         return owner;
     }
     
@@ -174,7 +174,8 @@ public class SettingsDialog extends JDialog implements ActionListener {
         NAMES("Names", Language.getString("settings.page.names")),
         MODERATION("Moderation", Language.getString("settings.page.moderation")),
         STREAM("Stream", Language.getString("settings.page.stream")),
-        SIMPLE("Simple Settings", Language.getString("settings.page.simple"));
+        SIMPLE("Simple Settings", Language.getString("settings.page.simple")),
+        SLEEP_UNTIL_LIVE("Sleep Until Live", "Sleep Until Live");
         
         public final String name;
         public final String displayName;
@@ -219,6 +220,7 @@ public class SettingsDialog extends JDialog implements ActionListener {
             Page.IGNORE,
             Page.FILTER,
             Page.AUTO_REPLY,
+            Page.SLEEP_UNTIL_LIVE,
             Page.CUSTOM_TABS,
             Page.LOGGING,
             Page.SHARED_CHAT,
@@ -316,6 +318,7 @@ public class SettingsDialog extends JDialog implements ActionListener {
         panels.put(Page.IGNORE, new IgnoreSettings(this));
         panels.put(Page.FILTER, new FilterSettings(this));
         panels.put(Page.AUTO_REPLY, new AutoReplySettings(this, owner.getAutoReplyManager()));
+        panels.put(Page.SLEEP_UNTIL_LIVE, new SleepUntilLiveSettings(this, owner.getSleepUntilLiveManager(), owner.getAutoReplyManager()));
         panels.put(Page.CUSTOM_TABS, new RoutingSettings(this));
         panels.put(Page.SHARED_CHAT, new SharedChatSettings(this));
         panels.put(Page.MSGCOLORS, new MsgColorSettings(this));
@@ -611,6 +614,9 @@ public class SettingsDialog extends JDialog implements ActionListener {
         getPanel(EmoteSettings.class).setData(owner.localEmotes.getData());
         getPanel(RoutingSettings.class).setData(owner.routingManager.getData());
         getPanel(AutoReplySettings.class).setData(owner.getAutoReplyManager().getConfig());
+        if (owner.getSleepUntilLiveManager() != null) {
+            getPanel(SleepUntilLiveSettings.class).setData(owner.getSleepUntilLiveManager().getConfig());
+        }
     }
     
     public void updateBackgroundColor() {
@@ -690,6 +696,9 @@ public class SettingsDialog extends JDialog implements ActionListener {
         owner.localEmotes.setData(getPanel(EmoteSettings.class).getData());
         owner.routingManager.setData(getPanel(RoutingSettings.class).getData());
         owner.getAutoReplyManager().applyConfig(getPanel(AutoReplySettings.class).getData());
+        if (owner.getSleepUntilLiveManager() != null) {
+            owner.getSleepUntilLiveManager().applyConfig(getPanel(SleepUntilLiveSettings.class).getData());
+        }
         if (restartRequired) {
             JOptionPane.showMessageDialog(this, RESTART_REQUIRED_INFO, "Info", JOptionPane.INFORMATION_MESSAGE);
         }

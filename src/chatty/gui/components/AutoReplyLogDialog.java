@@ -7,8 +7,10 @@ import chatty.gui.DockedDialogManager;
 import chatty.gui.MainGui;
 import chatty.util.DateTime;
 import chatty.util.dnd.DockContent;
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
 import javax.swing.AbstractAction;
@@ -32,12 +34,14 @@ public class AutoReplyLogDialog extends JDialog implements AutoReplyService.List
 
     private static final int MAX_ENTRIES = 100;
 
+    private final AutoReplyLogStore logStore;
     private final DockedDialogHelper helper;
     private final JList<String> list;
     private final DefaultListModel<String> data;
 
-    public AutoReplyLogDialog(MainGui main, DockedDialogManager dockedDialogs) {
+    public AutoReplyLogDialog(MainGui main, DockedDialogManager dockedDialogs, AutoReplyLogStore logStore) {
         super(main);
+        this.logStore = logStore;
         setTitle("Auto Reply Log");
 
         list = new JList<String>() {
@@ -55,16 +59,16 @@ public class AutoReplyLogDialog extends JDialog implements AutoReplyService.List
         scroll.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS);
         scroll.getVerticalScrollBar().setUnitIncrement(20);
 
-        JPanel mainPanel = new JPanel();
-        mainPanel.setLayout(null);
-        mainPanel.add(scroll);
-        scroll.setBounds(0, 0, 400, 300);
-
         JButton clearButton = new JButton("Clear");
-        clearButton.addActionListener(e -> data.clear());
-        mainPanel.add(clearButton);
+        clearButton.addActionListener(e -> clear());
 
-        // Will be positioned by DockedDialogHelper
+        JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        bottomPanel.add(clearButton);
+
+        JPanel mainPanel = new JPanel(new BorderLayout());
+        mainPanel.add(scroll, BorderLayout.CENTER);
+        mainPanel.add(bottomPanel, BorderLayout.SOUTH);
+
         add(mainPanel);
 
         DockContent content = dockedDialogs.createStyledContent(mainPanel, "Auto Reply Log", "-autoreplylog-");
@@ -106,7 +110,7 @@ public class AutoReplyLogDialog extends JDialog implements AutoReplyService.List
         mainPanel.getActionMap().put("clear", new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
-                data.clear();
+                clear();
             }
         });
 
@@ -146,6 +150,7 @@ public class AutoReplyLogDialog extends JDialog implements AutoReplyService.List
     }
 
     public void clear() {
+        logStore.clear();
         data.clear();
     }
 }

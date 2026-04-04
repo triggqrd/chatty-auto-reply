@@ -20,7 +20,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -44,9 +43,11 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
     private static final int MAX_ENTRIES = 400;
 
     private final Settings settings;
-    private final List<AutoReplyLogEntry> entries = new ArrayList<>();
+    // Synchronized list so concurrent reads/writes across the scheduler and EDT are safe.
+    private final List<AutoReplyLogEntry> entries = Collections.synchronizedList(new ArrayList<>());
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
-    private LocalDate lastWrittenDate;
+    // volatile so the scheduler thread's writes are visible to the EDT and vice-versa.
+    private volatile LocalDate lastWrittenDate;
 
     public AutoReplyLogStore(Settings settings) {
         this.settings = Objects.requireNonNull(settings);
@@ -60,7 +61,9 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
     }
 
     public List<AutoReplyLogEntry> getEntries() {
-        return Collections.unmodifiableList(new ArrayList<>(entries));
+        synchronized (entries) {
+            return Collections.unmodifiableList(new ArrayList<>(entries));
+        }
     }
 
     public void addListener(Listener listener) {
@@ -76,8 +79,10 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
     }
 
     public void clear() {
-        entries.clear();
-        lastWrittenDate = null;
+        synchronized (entries) {
+            entries.clear();
+            lastWrittenDate = null;
+        }
         persist();
         notifyListeners(null);
     }
@@ -86,9 +91,13 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
         if (entry == null) {
             return;
         }
-        entries.add(entry);
-        while (entries.size() > MAX_ENTRIES) {
-            entries.remove(0);
+        synchronized (entries) {
+            entries.add(entry);
+            // Batch-trim from the head rather than one-at-a-time O(n) removes.
+            int excess = entries.size() - MAX_ENTRIES;
+            if (excess > 0) {
+                entries.subList(0, excess).clear();
+            }
         }
         persist();
         writeEntryToFile(entry);
@@ -113,23 +122,32 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
         if (raw == null) {
             return;
         }
-        for (Object item : raw) {
-            AutoReplyLogEntry entry = AutoReplyLogEntry.fromSettings(item);
-            if (entry != null) {
-                entries.add(entry);
+        synchronized (entries) {
+            for (Object item : raw) {
+                AutoReplyLogEntry entry = AutoReplyLogEntry.fromSettings(item);
+                if (entry != null) {
+                    entries.add(entry);
+                }
+            }
+            // Enforce MAX_ENTRIES limit on load so stale or oversized persisted data is trimmed.
+            int excess = entries.size() - MAX_ENTRIES;
+            if (excess > 0) {
+                entries.subList(0, excess).clear();
             }
         }
     }
 
     private void rebuildLastWrittenDates() {
-        if (entries.isEmpty()) {
-            lastWrittenDate = null;
-            return;
+        synchronized (entries) {
+            if (entries.isEmpty()) {
+                lastWrittenDate = null;
+                return;
+            }
+            AutoReplyLogEntry lastEntry = entries.get(entries.size() - 1);
+            lastWrittenDate = Instant.ofEpochMilli(lastEntry.getDisplayTimeMillis())
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDate();
         }
-        AutoReplyLogEntry lastEntry = entries.get(entries.size() - 1);
-        lastWrittenDate = Instant.ofEpochMilli(lastEntry.getDisplayTimeMillis())
-                .atZone(ZoneId.systemDefault())
-                .toLocalDate();
     }
 
     private void writeEntryToFile(AutoReplyLogEntry entry) {
@@ -153,9 +171,10 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
             String time = TIME_FORMATTER
                     .withZone(ZoneId.systemDefault())
                     .format(Instant.ofEpochMilli(entry.getDisplayTimeMillis()));
+            // channel already contains the # prefix; no extra # needed
             String channelLabel = StringUtil.isNullOrEmpty(entry.getChannel())
                     ? "Channel: (none)"
-                    : "Channel: #" + entry.getChannel();
+                    : "Channel: " + entry.getChannel();
             lines.add(String.format("[%s] %s | Trigger: %s | Profile: %s", time, channelLabel, entry.getTrigger(), entry.getProfile()));
             lines.add("Sent: " + entry.getReply());
             lines.add("");
@@ -171,12 +190,22 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
     }
 
     private void persist() {
-        List<Object> data = new ArrayList<>();
-        for (AutoReplyLogEntry entry : entries) {
-            data.add(entry.toMap());
+        List<Object> data;
+        synchronized (entries) {
+            data = new ArrayList<>(entries.size());
+            for (AutoReplyLogEntry entry : entries) {
+                data.add(entry.toMap());
+            }
         }
         settings.putList(SETTING_KEY, data);
         settings.setSettingChanged(SETTING_KEY);
+        // Flush to disk so entries survive a crash, not just a clean exit.
+        try {
+            settings.saveSettingsToJson(false);
+        }
+        catch (Exception ex) {
+            LOGGER.log(Level.FINE, "Failed to save auto-reply log to disk", ex);
+        }
     }
 
     public interface Listener {

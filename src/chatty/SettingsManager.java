@@ -681,7 +681,11 @@ public class SettingsManager {
         settings.addString("autoReplyDefaultSound", "");
         settings.addBoolean("autoReplyEnabled", true);
         settings.addList("autoReplyLogEntries", new ArrayList(), Setting.MAP);
-        settings.addMap("autoReplySequentialProgress", new HashMap<>(), Setting.LONG);
+        settings.addMap("autoReplySequentialProgress", new HashMap<>(), Setting.MAP);
+
+        // Sleep Until Live
+        settings.addList("sleepUntilLivePairs", new ArrayList(), Setting.MAP);
+        settings.addBoolean("sleepUntilLiveEnabled", false);
 
         // Ignore
         settings.addList("ignore", new ArrayList(), Setting.STRING);

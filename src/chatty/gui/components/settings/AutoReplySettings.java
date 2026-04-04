@@ -70,6 +70,7 @@ public class AutoReplySettings extends SettingsPanel {
     private final JLabel validationLabel = new JLabel();
     private final JTextField sequentialChannelField = new JTextField();
     private final JButton resetAllSequentialButton = new JButton(Language.getString("settings.autoReply.sequential.resetAll"));
+    private AutoReplyManager.SequentialProgressListener sequentialProgressListener;
 
     public AutoReplySettings(SettingsDialog dialog, AutoReplyManager autoReplyManager) {
         super(true);
@@ -81,7 +82,14 @@ public class AutoReplySettings extends SettingsPanel {
         validationLabel.setForeground(Color.GRAY);
         validationLabel.setText(Language.getString("settings.autoReply.triggers.help"));
         initSequentialChannel();
-        autoReplyManager.addSequentialProgressListener(this::refreshSequentialIndicators);
+        sequentialProgressListener = this::refreshSequentialIndicators;
+        autoReplyManager.addSequentialProgressListener(sequentialProgressListener);
+    }
+
+    @Override
+    public void removeNotify() {
+        autoReplyManager.removeSequentialProgressListener(sequentialProgressListener);
+        super.removeNotify();
     }
 
     private void buildUi() {
@@ -535,7 +543,11 @@ public class AutoReplySettings extends SettingsPanel {
         if (dialog == null || dialog.getOwner() == null) {
             return;
         }
-        String channel = dialog.getOwner().getActiveRoom().getChannel();
+        chatty.Room activeRoom = dialog.getOwner().getActiveRoom();
+        if (activeRoom == null) {
+            return;
+        }
+        String channel = activeRoom.getChannel();
         if (!StringUtil.isNullOrEmpty(channel)) {
             sequentialChannelField.setText(channel);
         }
@@ -579,17 +591,7 @@ public class AutoReplySettings extends SettingsPanel {
     }
 
     private static List<String> parseReplies(String text) {
-        if (StringUtil.isNullOrEmpty(text)) {
-            return new ArrayList<>();
-        }
-        List<String> result = new ArrayList<>();
-        for (String line : StringUtil.splitLines(text)) {
-            String trimmed = line.trim();
-            if (!trimmed.isEmpty()) {
-                result.add(trimmed);
-            }
-        }
-        return result;
+        return new ArrayList<>(AutoReplyManager.parseReplies(text));
     }
 
     private String validateTrigger(AutoReplyTrigger trigger) {

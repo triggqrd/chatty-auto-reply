@@ -13,17 +13,12 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
@@ -40,14 +35,11 @@ import javax.swing.border.EmptyBorder;
 public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Listener {
 
     private static final DateTimeFormatter HEADER_FORMATTER = DateTimeFormatter.ofPattern("EEEE, MMMM d, uuuu");
-    private static final String ALL_CHANNELS_OPTION = "All Channels";
 
     private final AutoReplyLogStore store;
     private final DefaultListModel<LogListItem> model = new DefaultListModel<>();
     private final JList<LogListItem> list = new JList<>(model);
-    private final JComboBox<String> channelSelector = new JComboBox<>();
     private boolean listening;
-    private boolean updatingChannels;
 
     public AutoReplyLogSidebar(AutoReplyLogStore store) {
         this.store = store;
@@ -104,19 +96,18 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
 
     @Override
     public void onLogUpdated(List<AutoReplyLogEntry> entries, AutoReplyLogEntry newEntry) {
-        List<AutoReplyLogEntry> snapshot = new ArrayList<>(entries);
-        SwingUtilities.invokeLater(() -> rebuild(snapshot));
+        if (newEntry == null) {
+            List<AutoReplyLogEntry> snapshot = new ArrayList<>(entries);
+            SwingUtilities.invokeLater(() -> rebuild(snapshot));
+        } else {
+            SwingUtilities.invokeLater(() -> appendEntry(newEntry));
+        }
     }
 
     private void rebuild(List<AutoReplyLogEntry> entries) {
-        updateChannelSelector(entries);
-        String filterChannel = getSelectedChannel();
         model.clear();
         LocalDate lastDate = null;
         for (AutoReplyLogEntry entry : entries) {
-            if (filterChannel != null && !entry.getChannel().equalsIgnoreCase(filterChannel)) {
-                continue;
-            }
             LocalDate date = Instant.ofEpochMilli(entry.getDisplayTimeMillis())
                     .atZone(ZoneId.systemDefault())
                     .toLocalDate();
@@ -133,53 +124,30 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
         }
     }
 
-    private void updateChannelSelector(List<AutoReplyLogEntry> entries) {
-        updatingChannels = true;
-        Map<String, String> channels = new LinkedHashMap<>();
-        for (AutoReplyLogEntry entry : entries) {
-            String channel = entry.getChannel();
-            if (channel != null && !channel.isEmpty()) {
-                channels.putIfAbsent(channel.toLowerCase(), channel);
-            }
-        }
-        Object previous = channelSelector.getSelectedItem();
-        Set<String> seen = new LinkedHashSet<>();
+    private void appendEntry(AutoReplyLogEntry entry) {
+        LocalDate date = Instant.ofEpochMilli(entry.getDisplayTimeMillis())
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate();
 
-        channelSelector.removeAllItems();
-        channelSelector.addItem(ALL_CHANNELS_OPTION);
-        for (String key : channels.keySet()) {
-            String channel = channels.get(key);
-            if (seen.add(channel)) {
-                channelSelector.addItem(channel);
+        // Find date of last non-header item in model
+        LocalDate lastDate = null;
+        for (int i = model.getSize() - 1; i >= 0; i--) {
+            LogListItem item = model.getElementAt(i);
+            if (!item.header && item.entry != null) {
+                lastDate = Instant.ofEpochMilli(item.entry.getDisplayTimeMillis())
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalDate();
+                break;
             }
         }
 
-        if (previous != null && hasChannel(previous.toString(), channels)) {
-            channelSelector.setSelectedItem(previous.toString());
+        if (!date.equals(lastDate)) {
+            model.addElement(LogListItem.header(date.format(HEADER_FORMATTER)));
         }
-        else {
-            channelSelector.setSelectedItem(ALL_CHANNELS_OPTION);
-        }
-        updatingChannels = false;
-    }
-
-    private boolean hasChannel(String channel, Map<String, String> channels) {
-        if (channel == null) {
-            return false;
-        }
-        return channels.containsKey(channel.toLowerCase());
-    }
-
-    private String getSelectedChannel() {
-        Object selected = channelSelector.getSelectedItem();
-        if (selected == null) {
-            return null;
-        }
-        String value = selected.toString();
-        if (ALL_CHANNELS_OPTION.equals(value)) {
-            return null;
-        }
-        return value;
+        model.addElement(LogListItem.entry(entry));
+        int lastIndex = model.getSize() - 1;
+        list.ensureIndexIsVisible(lastIndex);
+        list.setSelectedIndex(lastIndex);
     }
 
     private static class LogListItem {
@@ -239,7 +207,8 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
             String trigger = Helper.htmlspecialchars_encode(entry.getTrigger());
             String profile = Helper.htmlspecialchars_encode(entry.getProfile());
             String channel = Helper.htmlspecialchars_encode(entry.getChannel());
-            String channelLabel = channel.isEmpty() ? "" : " • #" + channel;
+            // channel already includes the # prefix (e.g. "#streamer")
+            String channelLabel = channel.isEmpty() ? "" : " • " + channel;
             String reply = Helper.htmlspecialchars_encode(entry.getReply());
 
             titleLabel.setText(String.format(

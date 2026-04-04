@@ -63,6 +63,19 @@ public class TwitchApi {
 
     protected final Requests requests;
 
+    /**
+     * Suspends non-essential API polling (stream info, emotes, followers,
+     * user ID lookups) for low-power tray mode.  Critical paths like
+     * EventSub and IRC are NOT affected.
+     */
+    public void setSuspended(boolean suspended) {
+        streamInfoManager.setSuspended(suspended);
+        emoticonManager2.setSuspended(suspended);
+        followerManager.setSuspended(suspended);
+        subscriberManager.setSuspended(suspended);
+        userIDs.setSuspended(suspended);
+    }
+
     public TwitchApi(TwitchApiResultListener apiResultListener,
             StreamInfoListener streamInfoListener) {
         this.resultListener = apiResultListener;

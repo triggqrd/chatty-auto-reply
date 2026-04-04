@@ -511,6 +511,24 @@ public class TwitchClient {
         }
     }
     
+    /**
+     * Enters or exits low-power tray mode.  When suspended, non-essential
+     * background tasks (stream info, emotes, followers, user cache cleanup)
+     * are paused.  IRC, auto-reply, sleep-until-live, and EventSub keep
+     * running normally.
+     */
+    public void setSuspended(boolean suspended) {
+        api.setSuspended(suspended);
+        c.users.setSuspended(suspended);
+        if (suspended) {
+            try {
+                settings.saveSettingsToJson(false);
+            } catch (Exception ex) {
+                LOGGER.log(java.util.logging.Level.WARNING, "Failed to save settings on suspend", ex);
+            }
+        }
+    }
+
     public void init() {
         LOGGER.info("GUI shown");
         Splash.closeSplashScreen();

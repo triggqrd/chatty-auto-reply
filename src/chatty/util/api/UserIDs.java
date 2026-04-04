@@ -22,7 +22,7 @@ import org.json.simple.parser.JSONParser;
  *
  * @author tduva
  */
-public class UserIDs {
+public class UserIDs implements chatty.Suspendable {
     
     private static final Logger LOGGER = Logger.getLogger(UserIDs.class.getName());
     
@@ -37,7 +37,9 @@ public class UserIDs {
     private long lastRequest = 0;
     
     private final TwitchApi api;
-    
+
+    private volatile boolean suspended;
+
     public UserIDs(TwitchApi api) {
         this.api = api;
         Timer checkPending = new Timer("UserIDPending", true);
@@ -190,6 +192,9 @@ public class UserIDs {
     }
     
     private synchronized void checkRequest() {
+        if (suspended) {
+            return;
+        }
         long timePassed = System.currentTimeMillis() - lastRequest;
         if (timePassed > (REQUEST_DELAY + ERROR_PENALTY * errors) * 1000) {
             performRequest();
@@ -519,5 +524,14 @@ public class UserIDs {
             return name+"/"+id+"/"+(notFound ? "n/a" : "")+"/"+errors;
         }
     }
-    
+
+    @Override
+    public void setSuspended(boolean suspended) {
+        this.suspended = suspended;
+    }
+
+    @Override
+    public boolean isSuspended() {
+        return suspended;
+    }
 }

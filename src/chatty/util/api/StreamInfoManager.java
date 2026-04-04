@@ -28,7 +28,7 @@ import org.json.simple.parser.ParseException;
  * 
  * @author tduva
  */
-public class StreamInfoManager {
+public class StreamInfoManager implements chatty.Suspendable {
     
     private final static Logger LOGGER = Logger.getLogger(StreamInfoManager.class.getName());
 
@@ -71,6 +71,8 @@ public class StreamInfoManager {
      * Stores the already created StreamInfo objects.
      */
     private final HashMap<String, StreamInfo> cachedStreamInfo = new HashMap<>();
+
+    private volatile boolean suspended;
     
     /**
      * Stores when the streams info was last requested, so the delay can be
@@ -171,6 +173,10 @@ public class StreamInfoManager {
      * @return The StreamInfo object
      */
     public synchronized StreamInfo getStreamInfo(String stream, Set<String> streams) {
+        if (suspended) {
+            StreamInfo cached = getStreamInfo(stream);
+            return cached;
+        }
         // Prefer to request several stream infos at once
         requestStreamsInfo(streams);
         checkRerequest(streams);
@@ -533,5 +539,14 @@ public class StreamInfoManager {
         }
         return streamInfo;
     }
-    
+
+    @Override
+    public void setSuspended(boolean suspended) {
+        this.suspended = suspended;
+    }
+
+    @Override
+    public boolean isSuspended() {
+        return suspended;
+    }
 }

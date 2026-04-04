@@ -22,7 +22,7 @@ import java.util.logging.Logger;
  * 
  * @author tduva
  */
-public class UserManager {
+public class UserManager implements Suspendable {
 
     private static final Logger LOGGER = Logger.getLogger(UserManager.class.getName());
     
@@ -30,6 +30,7 @@ public class UserManager {
     
     private final Set<UserManagerListener> listeners = new HashSet<>();
     
+    private volatile boolean suspended;
     private volatile String localUsername;
     public final User specialUser = new User("[specialUser]", Room.createRegular("[nochannel]"));
     
@@ -290,7 +291,7 @@ public class UserManager {
     }
     
     public synchronized void clearLinesOfInactiveUsers() {
-        if (settings == null) {
+        if (suspended || settings == null) {
             return;
         }
         long clearUserMessages = settings.getLong("clearUserMessages");
@@ -426,5 +427,14 @@ public class UserManager {
     public static interface UserManagerListener {
         public void userUpdated(User user);
     }
-    
+
+    @Override
+    public void setSuspended(boolean suspended) {
+        this.suspended = suspended;
+    }
+
+    @Override
+    public boolean isSuspended() {
+        return suspended;
+    }
 }

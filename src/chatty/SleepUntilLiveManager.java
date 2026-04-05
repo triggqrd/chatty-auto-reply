@@ -238,7 +238,7 @@ public class SleepUntilLiveManager {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Client-ID", Chatty.CLIENT_ID);
-            conn.setRequestProperty("Authorization", "OAuth " + token);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(8000);
             int code = conn.getResponseCode();

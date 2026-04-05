@@ -5837,7 +5837,12 @@ EventLog.setMain(eventLog);
 
     public void setSleepUntilLiveManager(chatty.SleepUntilLiveManager manager) {
         this.sleepUntilLiveManager = manager;
-        manager.addListener(status -> SwingUtilities.invokeLater(() -> updateTrayStatus()));
+        manager.addListener(status -> SwingUtilities.invokeLater(() -> {
+            if (trayIcon != null) {
+                trayIcon.setTooltipText("Chatty \u2014 " + status);
+                trayIcon.setStatusText(status);
+            }
+        }));
         updateTrayStatus();
     }
 

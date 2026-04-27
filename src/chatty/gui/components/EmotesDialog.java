@@ -52,6 +52,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.ImageIcon;
@@ -159,6 +160,7 @@ public class EmotesDialog extends JDialog {
     private String search;
     private JPanel searchPanel;
     private final JToggleButton searchButton;
+    private Consumer<String> insertHandler;
     
     private static final String SPECIAL_SET_LOCAL = "$ChattyLocalEmotes";
     private static final String SPECIAL_SET_OTHER = "$ChattyOtherEmotes";
@@ -208,8 +210,7 @@ public class EmotesDialog extends JDialog {
         if (Chatty.DEBUG) {
             panels.add(new BitsPanel(BITS, 0));
         }
-        // Not quite ready yet
-        //panels.add(new EmojiPanel(EMOJI, 0));
+        panels.add(new EmojiPanel(EMOJI, 0));
         
         // Get second panel as default
         defaultPanel = panels.get(1);
@@ -272,7 +273,7 @@ public class EmotesDialog extends JDialog {
                     } else {
                         EmoteLabel label = (EmoteLabel) e.getSource();
                         if (!label.noInsert) {
-                            main.insert(Emoticons.toWriteable(label.code), true, true);
+                            insertEmoteText(Emoticons.toWriteable(label.code));
                         }
                     }
                 }
@@ -422,6 +423,7 @@ public class EmotesDialog extends JDialog {
      * @param stream
      */
     public void showDialog(Set<String> localUserEmotesets, String stream) {
+        clearInsertHandler();
         if (stream != null && !stream.equals(this.currentStream)) {
             setUpdated(UPDATE_CHANNEL_CHANGED);
         }
@@ -436,6 +438,29 @@ public class EmotesDialog extends JDialog {
         showEmotes();
         setVisible(true);
         //update(); // Only for testing if the layouting still works if updated
+    }
+
+    public void showEmojiDialog(Set<String> localUserEmotesets, String stream,
+            Consumer<String> insertHandler) {
+        this.insertHandler = insertHandler;
+        if (stream != null && !stream.equals(this.currentStream)) {
+            setUpdated(UPDATE_CHANNEL_CHANGED);
+        }
+        if (stream != null) {
+            this.currentStream = stream;
+        }
+        if (localUserEmotesets != null && !localUserEmotesets.equals(this.localUserEmotesets)) {
+            setUpdated(UPDATE_EMOTESET_CHANGED);
+        }
+        this.localUserEmotesets = new HashSet<>(localUserEmotesets);
+        updateTitle();
+        showEmotes();
+        showPanelByName(EMOJI);
+        setVisible(true);
+    }
+
+    public void clearInsertHandler() {
+        this.insertHandler = null;
     }
     
     /**
@@ -537,6 +562,14 @@ public class EmotesDialog extends JDialog {
         setUpdated(UPDATE_FAVORITES);
         if (isVisible()) {
             showEmotes();
+        }
+    }
+
+    private void insertEmoteText(String text) {
+        if (insertHandler != null) {
+            insertHandler.accept(text);
+        } else {
+            main.insert(text, true, true);
         }
     }
     

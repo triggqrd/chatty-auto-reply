@@ -1,6 +1,7 @@
 
 package chatty;
 
+import chatty.Irc.ConnectionWarning;
 import chatty.lang.Language;
 import chatty.gui.colors.UsercolorManager;
 import chatty.util.api.usericons.UsericonManager;
@@ -8,6 +9,7 @@ import chatty.ChannelStateManager.ChannelStateListener;
 import chatty.User.UserSettings;
 import chatty.gui.emoji.EmojiUtil;
 import chatty.util.BotNameManager;
+import chatty.util.DateTime;
 import chatty.util.irc.MsgTags;
 import chatty.util.StringUtil;
 import chatty.util.api.Emoticons;
@@ -97,6 +99,7 @@ public class TwitchConnection {
     private final ChannelStateManager channelStates = new ChannelStateManager();
     
     private final SentMessages sentMessages = new SentMessages();
+    private final ConnectionHealthMonitor connectionHealthMonitor = new ConnectionHealthMonitor();
 
     public TwitchConnection(final ConnectionListener listener, Settings settings,
             String label, RoomManager rooms) {
@@ -724,6 +727,13 @@ public class TwitchConnection {
         }
         
         @Override
+        protected void onConnectionWarning(ConnectionWarning warning) {
+            if (this == irc) {
+                connectionHealthMonitor.onConnectionWarning(warning);
+            }
+        }
+        
+        @Override
         void onConnectionAttemptCancel() {
             listener.onGlobalInfo(Language.getString("chat.cancelConnect"));
         }
@@ -744,12 +754,14 @@ public class TwitchConnection {
 
         @Override
         void onRegistered() {
+            int attemptsUsed = connectionAttempts;
             connectionAttempts = 1;
 
             if (this != irc) {
                 return;
             }
             
+            connectionHealthMonitor.onConnectionRestored(attemptsUsed);
             
             if (autojoin != null) {
                 listener.onJoinScheduled(Arrays.asList(autojoin));
@@ -776,6 +788,7 @@ public class TwitchConnection {
                 channelStates.reset();
                 listener.onGlobalInfo(Language.getString("chat.disconnected")
                         +Helper.makeDisconnectReason(reason, reasonMessage));
+                connectionHealthMonitor.onDisconnect(reason, reasonMessage);
 
                 if (reason != Irc.REQUESTED_DISCONNECT) {
                     if (irc.shouldCancelConnecting()) {
@@ -799,11 +812,17 @@ public class TwitchConnection {
                     listener.onGlobalInfo("Gave up reconnecting. :(");
                 } else {
                     int delay = getReconnectionDelay(connectionAttempts);
+                    String downtimeTag = "";
+                    if (this == irc) {
+                        connectionHealthMonitor.onReconnectScheduled();
+                        downtimeTag = connectionHealthMonitor.formatDowntimeTag();
+                    }
                     listener.onGlobalInfo(String.format(
-                            "Attempting to reconnect in %s seconds.. (%s/%s)",
+                            "Attempting to reconnect in %s seconds.. (%s/%s)%s",
                             delay,
                             irc.connectionAttempts,
-                            maxReconnectionAttempts < 0 ? "∞" : maxReconnectionAttempts));
+                            maxReconnectionAttempts < 0 ? "∞" : maxReconnectionAttempts,
+                            downtimeTag));
                     setState(Irc.STATE_RECONNECTING);
                     reconnectionTimer = new Timer();
                     reconnectionTimer.schedule(getReconnectionTimerTask(), delay * 1000);
@@ -1674,6 +1693,135 @@ public class TwitchConnection {
             }
         }
         
+    }
+    
+    private class ConnectionHealthMonitor {
+        
+        private static final long REMINDER_INTERVAL_MS = 60_000;
+        
+        private long stalledSince = -1;
+        private long reconnectingSince = -1;
+        private long lastReminderAt = -1;
+        private boolean stallMessageSent;
+        private String lastDisconnectReason;
+        
+        void onConnectionWarning(ConnectionWarning warning) {
+            if (warning == ConnectionWarning.NO_SERVER_RESPONSE) {
+                markStalled();
+                if (!stallMessageSent) {
+                    stallMessageSent = true;
+                    lastReminderAt = System.currentTimeMillis();
+                    log("IRC server hasn't responded to ping. Monitoring reconnect..");
+                    return;
+                }
+                reminder("Still waiting for IRC server response" + formatDowntimeTag());
+            } else if (warning == ConnectionWarning.RECOVERED) {
+                onRecovered();
+            }
+        }
+        
+        void onDisconnect(int reason, String reasonMessage) {
+            if (reason == Irc.REQUESTED_DISCONNECT || reason == Irc.REQUESTED_RECONNECT) {
+                reset();
+                return;
+            }
+            markStalled();
+            reconnectingSince = System.currentTimeMillis();
+            lastDisconnectReason = Helper.makeDisconnectReason(reason, reasonMessage);
+            log("Connection lost" + (lastDisconnectReason == null ? "" : lastDisconnectReason) + formatDowntimeTag());
+            lastReminderAt = System.currentTimeMillis();
+        }
+        
+        void onReconnectScheduled() {
+            if (stalledSince != -1 && reconnectingSince == -1) {
+                reconnectingSince = stalledSince;
+            }
+        }
+        
+        void onConnectionRestored(int attemptsUsed) {
+            if (!isMonitoring()) {
+                reset();
+                return;
+            }
+            long reference = stalledSince != -1 ? stalledSince : reconnectingSince;
+            String downtime = formatDurationSince(reference);
+            String reason = lastDisconnectReason == null ? "" : lastDisconnectReason;
+            log(String.format("Connection restored after %s (%d attempt%s)%s.",
+                    downtime,
+                    attemptsUsed,
+                    attemptsUsed == 1 ? "" : "s",
+                    reason));
+            listener.onGlobalInfo(String.format(
+                    "Reconnected after %s; messages may have been missed.",
+                    downtime));
+            reset();
+        }
+        
+        private void onRecovered() {
+            if (!isMonitoring()) {
+                reset();
+                return;
+            }
+            if (reconnectingSince != -1) {
+                return;
+            }
+            if (stalledSince != -1) {
+                log(String.format("IRC server responded again after %s.", formatDurationSince(stalledSince)));
+            }
+            reset();
+        }
+        
+        String formatDowntimeTag() {
+            String downtime = getDowntime();
+            if (downtime == null) {
+                return "";
+            }
+            return " [down for " + downtime + "]";
+        }
+        
+        private void markStalled() {
+            if (stalledSince == -1) {
+                stalledSince = System.currentTimeMillis();
+            }
+        }
+        
+        private void reminder(String message) {
+            long now = System.currentTimeMillis();
+            if (lastReminderAt == -1 || now - lastReminderAt >= REMINDER_INTERVAL_MS) {
+                lastReminderAt = now;
+                log(message);
+            }
+        }
+        
+        private void reset() {
+            stalledSince = -1;
+            reconnectingSince = -1;
+            lastReminderAt = -1;
+            stallMessageSent = false;
+            lastDisconnectReason = null;
+        }
+        
+        private boolean isMonitoring() {
+            return stalledSince != -1 || reconnectingSince != -1;
+        }
+        
+        private String getDowntime() {
+            long reference = stalledSince != -1 ? stalledSince : reconnectingSince;
+            if (reference == -1) {
+                return null;
+            }
+            return DateTime.duration(System.currentTimeMillis() - reference,
+                    0, 2, DateTime.S, DateTime.Formatting.COMPACT);
+        }
+        
+        private String formatDurationSince(long since) {
+            return DateTime.duration(System.currentTimeMillis() - since,
+                    0, 2, DateTime.S, DateTime.Formatting.COMPACT);
+        }
+        
+        private void log(String message) {
+            listener.onGlobalInfo("[Connection Monitor] " + message);
+        }
     }
 
 }

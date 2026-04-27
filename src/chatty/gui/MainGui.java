@@ -3352,6 +3352,15 @@ EventLog.setMain(eventLog);
         // Focus inputbox to be able to keep writing
         channels.setInitialFocus();
     }
+
+    public void openEmojiDialogForInsert(Consumer<String> insertHandler) {
+        String stream = channels.getLastActiveChannel().getStreamName();
+        windowStateManager.setWindowPosition(emotesDialog, getActiveWindow());
+        emotesDialog.showEmojiDialog(
+                client.getEmotesetsByChannel(Helper.toChannel(stream)),
+                stream,
+                insertHandler);
+    }
     
     private void openEmotesDialogChannelEmotes(String channel) {
         client.requestChannelEmotes(channel);

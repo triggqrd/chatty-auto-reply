@@ -44,6 +44,88 @@ public class AutoReplySequentialProgressTest {
         assertEquals(1, progress.getIndex());
     }
 
+    @Test
+    public void followUpReplyConfigurationPersistsAcrossRestart() throws Exception {
+        Path basePath = Files.createTempDirectory("auto-reply-follow-up");
+        FileManager fileManager = new FileManager(basePath, basePath.resolve("backup"));
+        fileManager.add("settings", "settings.json", false, null);
+
+        Settings settings = new Settings("settings", fileManager);
+        addAutoReplySettings(settings);
+
+        AutoReplyManager manager = new AutoReplyManager(settings);
+        AutoReplyConfig config = createSequentialConfig();
+        AutoReplyTrigger trigger = config.getProfiles().get(0).getTriggers().get(0);
+        AutoReplyTrigger.FollowUpReply followUp = trigger.getFollowUpReply();
+        followUp.setEnabled(true);
+        followUp.setReply("after one\nafter two");
+        followUp.setChancePercent(35);
+        followUp.setCooldown(42);
+        followUp.setMinDelayMillis(2500);
+        followUp.setMaxDelayMillis(5000);
+        followUp.setReplySelection(ReplySelection.SEQUENTIAL);
+        followUp.setLoopReplies(true);
+        manager.applyConfig(config);
+        settings.saveSettingsToJson(true);
+
+        FileManager reloadFileManager = new FileManager(basePath, basePath.resolve("backup"));
+        reloadFileManager.add("settings", "settings.json", false, null);
+        Settings reloadedSettings = new Settings("settings", reloadFileManager);
+        addAutoReplySettings(reloadedSettings);
+        reloadedSettings.loadSettingsFromJson();
+        AutoReplyManager reloadedManager = new AutoReplyManager(reloadedSettings);
+
+        AutoReplyTrigger reloadedTrigger = reloadedManager.getConfig().getProfiles().get(0).getTriggers().get(0);
+        AutoReplyTrigger.FollowUpReply reloadedFollowUp = reloadedTrigger.getFollowUpReply();
+        assertTrue(reloadedFollowUp.isEnabled());
+        assertEquals("after one\nafter two", reloadedFollowUp.getReply());
+        assertEquals(35, reloadedFollowUp.getChancePercent());
+        assertEquals(42, reloadedFollowUp.getCooldown());
+        assertEquals(2500, reloadedFollowUp.getMinDelayMillis());
+        assertEquals(5000, reloadedFollowUp.getMaxDelayMillis());
+        assertEquals(ReplySelection.SEQUENTIAL, reloadedFollowUp.getReplySelection());
+        assertTrue(reloadedFollowUp.isLoopReplies());
+    }
+
+    @Test
+    public void emojiRepliesPersistAcrossRestart() throws Exception {
+        Path basePath = Files.createTempDirectory("auto-reply-emoji");
+        FileManager fileManager = new FileManager(basePath, basePath.resolve("backup"));
+        fileManager.add("settings", "settings.json", false, null);
+
+        Settings settings = new Settings("settings", fileManager);
+        addAutoReplySettings(settings);
+
+        AutoReplyManager manager = new AutoReplyManager(settings);
+        AutoReplyConfig config = createSequentialConfig();
+        AutoReplyTrigger trigger = config.getProfiles().get(0).getTriggers().get(0);
+        trigger.setReply("hello 👋\nfamily 👨‍👩‍👧‍👦\nheart ❤️");
+        AutoReplyTrigger.FollowUpReply followUp = trigger.getFollowUpReply();
+        followUp.setEnabled(true);
+        followUp.setReply("done ✅\nparty 🎉");
+
+        manager.applyConfig(config);
+        settings.saveSettingsToJson(true);
+
+        FileManager reloadFileManager = new FileManager(basePath, basePath.resolve("backup"));
+        reloadFileManager.add("settings", "settings.json", false, null);
+        Settings reloadedSettings = new Settings("settings", reloadFileManager);
+        addAutoReplySettings(reloadedSettings);
+        reloadedSettings.loadSettingsFromJson();
+        AutoReplyManager reloadedManager = new AutoReplyManager(reloadedSettings);
+
+        AutoReplyTrigger reloadedTrigger = reloadedManager.getConfig().getProfiles().get(0).getTriggers().get(0);
+        assertEquals("hello 👋\nfamily 👨‍👩‍👧‍👦\nheart ❤️", reloadedTrigger.getReply());
+        assertEquals("done ✅\nparty 🎉", reloadedTrigger.getFollowUpReply().getReply());
+    }
+
+    @Test
+    public void parseRepliesKeepsEmojiAtEndOfMessage() {
+        assertEquals(
+                java.util.Arrays.asList("wave 👋", "family 👨‍👩‍👧‍👦", "heart ❤️"),
+                AutoReplyManager.parseReplies("wave 👋\nfamily 👨‍👩‍👧‍👦\nheart ❤️"));
+    }
+
     private static AutoReplyConfig createSequentialConfig() {
         AutoReplyConfig config = new AutoReplyConfig();
         AutoReplyProfile profile = AutoReplyProfile.create("default");

@@ -3,6 +3,7 @@ package chatty;
 import chatty.AutoReplyManager.AutoReplyConfig;
 import chatty.AutoReplyManager.AutoReplyProfile;
 import chatty.AutoReplyManager.AutoReplyTrigger;
+import chatty.AutoReplyManager.AutoReplyTrigger.FollowUpReply;
 import chatty.AutoReplyManager.PatternType;
 import chatty.AutoReplyManager.ReplySelection;
 import chatty.Chatty;
@@ -169,15 +170,11 @@ public class AutoReplyService implements AutoReplyManager.Listener {
 
     private void scheduleAutoReply(PreparedTrigger trigger, TriggerState state, String channel, String reply, String user, long now) {
         long delay = trigger.nextDelayMillis();
-        long scheduledTime = now + delay;
         state.reset();
-        long globalCooldown = Math.max(globalCooldownMillis, 0L);
-        synchronized (lock) {
-            long reservation = scheduledTime + globalCooldown;
-            state.markPending(scheduledTime, trigger.cooldownMillis, reservation, nextGlobalAvailable);
-            nextGlobalAvailable = Math.max(nextGlobalAvailable, reservation);
-        }
-        scheduler.schedule(() -> dispatchAutoReply(trigger, state, channel, reply, user, now, scheduledTime), delay, TimeUnit.MILLISECONDS);
+        long scheduledTime = reserveScheduledTime(state, now, delay, trigger.cooldownMillis);
+        long schedulerDelay = Math.max(0L, scheduledTime - System.currentTimeMillis());
+        scheduler.schedule(() -> dispatchAutoReply(trigger, state, channel, reply, user, now, scheduledTime),
+                schedulerDelay, TimeUnit.MILLISECONDS);
     }
 
     private void dispatchAutoReply(PreparedTrigger trigger, TriggerState state, String channel, String reply, String user, long matchedAtMillis, long scheduledTime) {
@@ -185,10 +182,11 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             state.cancelPending();
             return;
         }
+        String outgoingReply = gui.replaceEmojiCodes(reply);
         long sentAtMillis = System.currentTimeMillis();
-        boolean sent = client.sendAutoReplyMessage(channel, reply);
+        boolean sent = client.sendAutoReplyMessage(channel, outgoingReply);
         if (sent) {
-            handlePostSend(trigger, state, scheduledTime, channel, reply, user, matchedAtMillis, sentAtMillis);
+            handlePostSend(trigger, state, scheduledTime, channel, outgoingReply, user, matchedAtMillis, sentAtMillis);
         }
         else {
             rollbackGlobalCooldown(state);
@@ -227,9 +225,14 @@ public class AutoReplyService implements AutoReplyManager.Listener {
 
         // Emit event for logging
         emitAutoReplyEvent(trigger, channel, reply, user, matchedAtMillis, sentAtMillis);
+        scheduleFollowUpIfNeeded(trigger, channel, user, sentAtMillis);
     }
 
     private void emitAutoReplyEvent(PreparedTrigger trigger, String channel, String reply, String user, long matchedAtMillis, long sentAtMillis) {
+        emitAutoReplyEvent(trigger.getPatternDisplay(), channel, reply, user, matchedAtMillis, sentAtMillis);
+    }
+
+    private void emitAutoReplyEvent(String triggerName, String channel, String reply, String user, long matchedAtMillis, long sentAtMillis) {
         for (Listener listener : listeners) {
             try {
                 AutoReplyProfile profile = resolveActiveProfile(manager.getConfig());
@@ -238,7 +241,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                         matchedAtMillis,
                         sentAtMillis,
                         profileName,
-                        trigger.getPatternDisplay(),
+                        triggerName,
                         channel,
                         user != null ? user : "",
                         reply
@@ -249,6 +252,73 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                 LOGGER.log(Level.WARNING, "Error emitting auto-reply event", ex);
             }
         }
+    }
+
+    private void scheduleFollowUpIfNeeded(PreparedTrigger trigger, String channel, String user, long sentAtMillis) {
+        PreparedFollowUp followUp = trigger.followUp;
+        if (followUp == null) {
+            return;
+        }
+        TriggerState state = followUp.state;
+        if (!isTriggerActive(followUp.id, state) || !state.isCooldownComplete(sentAtMillis)) {
+            return;
+        }
+        if (!followUp.shouldAttempt()) {
+            return;
+        }
+        if (followUp.replySelection == ReplySelection.SEQUENTIAL) {
+            state.ensureSequentialProgress(channel, followUp.id, manager);
+        }
+        String reply = followUp.chooseReply(channel);
+        if (StringUtil.isNullOrEmpty(reply)) {
+            return;
+        }
+        state.reset();
+        long scheduledTime = reserveScheduledTime(state, sentAtMillis, followUp.nextDelayMillis(), followUp.cooldownMillis);
+        long schedulerDelay = Math.max(0L, scheduledTime - System.currentTimeMillis());
+        scheduler.schedule(() -> dispatchFollowUp(trigger, followUp, channel, reply, user, sentAtMillis, scheduledTime),
+                schedulerDelay, TimeUnit.MILLISECONDS);
+    }
+
+    private void dispatchFollowUp(PreparedTrigger trigger, PreparedFollowUp followUp, String channel, String reply,
+            String user, long matchedAtMillis, long scheduledTime) {
+        TriggerState state = followUp.state;
+        if (!isTriggerActive(followUp.id, state)) {
+            state.cancelPending();
+            return;
+        }
+        String outgoingReply = gui.replaceEmojiCodes(reply);
+        long sentAtMillis = System.currentTimeMillis();
+        boolean sent = client.sendAutoReplyMessage(channel, outgoingReply);
+        if (sent) {
+            handleFollowUpPostSend(trigger, followUp, channel, outgoingReply, user, matchedAtMillis, sentAtMillis, scheduledTime);
+        }
+        else {
+            rollbackGlobalCooldown(state);
+            state.cancelPending();
+            LOGGER.log(Level.FINE, "Failed to send follow-up auto reply for trigger {0}", trigger.id);
+        }
+    }
+
+    private void handleFollowUpPostSend(PreparedTrigger trigger, PreparedFollowUp followUp, String channel, String reply,
+            String user, long matchedAtMillis, long sentAtMillis, long scheduledTime) {
+        TriggerState state = followUp.state;
+        AutoReplyManager.SequentialProgress progressToStore = null;
+        synchronized (lock) {
+            state.reset();
+            state.markCooldown(scheduledTime + followUp.cooldownMillis);
+            long cooldown = Math.max(globalCooldownMillis, 0L);
+            nextGlobalAvailable = Math.max(nextGlobalAvailable, scheduledTime + cooldown);
+            followUp.recordSuccessfulSend(channel);
+            if (followUp.replySelection == ReplySelection.SEQUENTIAL) {
+                progressToStore = state.getSequentialProgress(channel, followUp.replies);
+            }
+        }
+        if (progressToStore != null) {
+            manager.storeSequentialProgress(channel, followUp.id, progressToStore.getIndex(), progressToStore.getReply());
+        }
+        printAutoReplyMessage(channel, reply);
+        emitAutoReplyEvent(trigger.getPatternDisplay() + " (follow-up)", channel, reply, user, matchedAtMillis, sentAtMillis);
     }
 
     private void printAutoReplyMessage(String channel, String reply) {
@@ -274,6 +344,11 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                 if (trigger.getReplySelection() == ReplySelection.SEQUENTIAL) {
                     configuredSequentialTriggers.add(trigger.getId());
                 }
+                FollowUpReply followUpReply = trigger.getFollowUpReply();
+                if (followUpReply.isConfigured()
+                        && followUpReply.getReplySelection() == ReplySelection.SEQUENTIAL) {
+                    configuredSequentialTriggers.add(AutoReplyManager.buildFollowUpTriggerId(trigger.getId()));
+                }
             }
         }
         synchronized (lock) {
@@ -290,14 +365,21 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                 if (state == null) {
                     state = new TriggerState();
                 }
-                PreparedTrigger preparedTrigger = PreparedTrigger.create(trigger, state);
+                PreparedTrigger preparedTrigger = PreparedTrigger.create(trigger, state, existing);
                 if (preparedTrigger != null) {
                     prepared.add(preparedTrigger);
                     synchronized (lock) {
                         stateById.put(preparedTrigger.id, preparedTrigger.state);
+                        if (preparedTrigger.followUp != null) {
+                            stateById.put(preparedTrigger.followUp.id, preparedTrigger.followUp.state);
+                        }
                     }
                     if (trigger.getReplySelection() == ReplySelection.SEQUENTIAL) {
                         manager.reconcileSequentialProgress(preparedTrigger.id, preparedTrigger.replies);
+                    }
+                    if (preparedTrigger.followUp != null
+                            && preparedTrigger.followUp.replySelection == ReplySelection.SEQUENTIAL) {
+                        manager.reconcileSequentialProgress(preparedTrigger.followUp.id, preparedTrigger.followUp.replies);
                     }
                 }
             }
@@ -367,6 +449,19 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         }
     }
 
+    private long reserveScheduledTime(TriggerState state, long earliestTime, long delayMillis, long cooldownMillis) {
+        long requestedTime = Math.max(earliestTime, 0L) + Math.max(delayMillis, 0L);
+        long scheduledTime;
+        synchronized (lock) {
+            scheduledTime = Math.max(requestedTime, nextGlobalAvailable);
+            long globalCooldown = Math.max(globalCooldownMillis, 0L);
+            long reservation = scheduledTime + globalCooldown;
+            state.markPending(scheduledTime, cooldownMillis, reservation, nextGlobalAvailable);
+            nextGlobalAvailable = Math.max(nextGlobalAvailable, reservation);
+        }
+        return scheduledTime;
+    }
+
     public void shutdown() {
         scheduler.shutdownNow();
     }
@@ -390,6 +485,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         private final TriggerState state;
         private final ReplySelection replySelection;
         private final boolean loopReplies;
+        private final PreparedFollowUp followUp;
 
         private PreparedTrigger(String id,
                                 Pattern regexPattern,
@@ -407,7 +503,8 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                                 long maxDelayMillis,
                                 TriggerState state,
                                 ReplySelection replySelection,
-                                boolean loopReplies) {
+                                boolean loopReplies,
+                                PreparedFollowUp followUp) {
             this.id = id;
             this.regexPattern = regexPattern;
             this.plainPattern = plainPattern;
@@ -425,9 +522,10 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             this.state = state;
             this.replySelection = replySelection == null ? ReplySelection.RANDOM : replySelection;
             this.loopReplies = loopReplies;
+            this.followUp = followUp;
         }
 
-        private static PreparedTrigger create(AutoReplyTrigger trigger, TriggerState state) {
+        private static PreparedTrigger create(AutoReplyTrigger trigger, TriggerState state, Map<String, TriggerState> existingStates) {
             if (StringUtil.isNullOrEmpty(trigger.getPattern())) {
                 return null;
             }
@@ -463,11 +561,12 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             if (state == null) {
                 state = new TriggerState();
             }
+            PreparedFollowUp followUp = PreparedFollowUp.create(trigger, existingStates);
 
             return new PreparedTrigger(trigger.getId(), regex, plain, replies, allow,
                     trigger.isNotificationEnabled(), trigger.getSound(), trigger.getPattern(), cooldown,
                     timeWindow, requiredUsers, requiredMentions, minDelay, maxDelay, state,
-                    trigger.getReplySelection(), trigger.isLoopReplies());
+                    trigger.getReplySelection(), trigger.isLoopReplies(), followUp);
         }
 
         private static Set<String> toLowerCaseSet(Collection<String> values) {
@@ -575,6 +674,94 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         private static String normalizeBasic(String input) {
             String lowered = input == null ? "" : input.toLowerCase(Locale.ENGLISH);
             return lowered.replaceAll("\\s+", " ").trim();
+        }
+    }
+
+    private static final class PreparedFollowUp {
+
+        private final String id;
+        private final List<String> replies;
+        private final long chancePercent;
+        private final long cooldownMillis;
+        private final long minDelayMillis;
+        private final long maxDelayMillis;
+        private final TriggerState state;
+        private final ReplySelection replySelection;
+        private final boolean loopReplies;
+
+        private PreparedFollowUp(String id, List<String> replies, long chancePercent, long cooldownMillis,
+                long minDelayMillis, long maxDelayMillis, TriggerState state,
+                ReplySelection replySelection, boolean loopReplies) {
+            this.id = id;
+            this.replies = replies;
+            this.chancePercent = chancePercent;
+            this.cooldownMillis = cooldownMillis;
+            this.minDelayMillis = minDelayMillis;
+            this.maxDelayMillis = maxDelayMillis;
+            this.state = state;
+            this.replySelection = replySelection == null ? ReplySelection.RANDOM : replySelection;
+            this.loopReplies = loopReplies;
+        }
+
+        private static PreparedFollowUp create(AutoReplyTrigger trigger, Map<String, TriggerState> existingStates) {
+            FollowUpReply followUpReply = trigger.getFollowUpReply();
+            if (followUpReply == null || !followUpReply.isConfigured()) {
+                return null;
+            }
+            List<String> replies = AutoReplyManager.parseReplies(followUpReply.getReply());
+            if (replies.isEmpty()) {
+                return null;
+            }
+            String id = AutoReplyManager.buildFollowUpTriggerId(trigger.getId());
+            TriggerState state = existingStates == null ? null : existingStates.get(id);
+            if (state == null) {
+                state = new TriggerState();
+            }
+            long minDelay = Math.max(0L, followUpReply.getMinDelayMillis());
+            long maxDelay = Math.max(minDelay, followUpReply.getMaxDelayMillis());
+            long cooldown = Math.max(0L, followUpReply.getCooldown()) * 1000L;
+            return new PreparedFollowUp(id, replies, followUpReply.getChancePercent(), cooldown,
+                    minDelay, maxDelay, state, followUpReply.getReplySelection(),
+                    followUpReply.isLoopReplies());
+        }
+
+        private boolean shouldAttempt() {
+            if (replies.isEmpty() || chancePercent <= 0) {
+                return false;
+            }
+            if (chancePercent >= 100) {
+                return true;
+            }
+            return ThreadLocalRandom.current().nextLong(100) < chancePercent;
+        }
+
+        private String chooseReply(String channel) {
+            if (replies.isEmpty()) {
+                return null;
+            }
+            if (replySelection == ReplySelection.SEQUENTIAL) {
+                int index = state.getCurrentSequentialIndex(channel, replies);
+                return replies.get(index);
+            }
+            int index = ThreadLocalRandom.current().nextInt(replies.size());
+            return replies.get(index);
+        }
+
+        private void recordSuccessfulSend(String channel) {
+            if (replySelection == ReplySelection.SEQUENTIAL) {
+                state.advanceSequentialIndex(channel, replies, loopReplies);
+            }
+        }
+
+        private long nextDelayMillis() {
+            long min = Math.max(0L, minDelayMillis);
+            long max = Math.max(min, maxDelayMillis);
+            if (max <= min) {
+                return min;
+            }
+            long range = max - min;
+            long random = ThreadLocalRandom.current().nextLong(range + 1);
+            return min + random;
         }
     }
 

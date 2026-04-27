@@ -96,6 +96,12 @@ public abstract class Irc {
     public static final int REQUESTED_RECONNECT = 106;
     
     public static final int SSL_ERROR = 107;
+
+    public enum ConnectionWarning {
+        PING_SENT,
+        NO_SERVER_RESPONSE,
+        RECOVERED
+    }
     
     /**
      * Indicates that the user wanted the connection to be closed.
@@ -180,6 +186,13 @@ public abstract class Irc {
      * @param line 
      */
     abstract public void debug(String line);
+    
+    void connectionWarning(ConnectionWarning warning) {
+        onConnectionWarning(warning);
+    }
+    
+    protected void onConnectionWarning(ConnectionWarning warning) {
+    }
     
     /**
      * Connects to a server using the given credentials. This starts a new

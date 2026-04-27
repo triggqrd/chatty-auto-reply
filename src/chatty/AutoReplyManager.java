@@ -34,6 +34,7 @@ public class AutoReplyManager {
     public static final String SETTING_ENABLED = "autoReplyEnabled";
     public static final String SETTING_SEQUENTIAL_PROGRESS = "autoReplySequentialProgress";
     private static final String SEQUENTIAL_KEY_SEPARATOR = "|";
+    private static final String FOLLOW_UP_TRIGGER_SUFFIX = "#followup";
     private static final String SEQUENTIAL_PROGRESS_INDEX = "index";
     private static final String SEQUENTIAL_PROGRESS_REPLY = "reply";
 
@@ -222,6 +223,13 @@ public class AutoReplyManager {
         if (changed) {
             notifySequentialProgressListeners();
         }
+    }
+
+    public static String buildFollowUpTriggerId(String triggerId) {
+        if (StringUtil.isNullOrEmpty(triggerId)) {
+            return null;
+        }
+        return triggerId + FOLLOW_UP_TRIGGER_SUFFIX;
     }
 
     private void persistSequentialProgress() {
@@ -574,7 +582,7 @@ public class AutoReplyManager {
         }
         String pattern = normalize(map.get("pattern"));
         PatternType patternType = PatternType.fromString(normalize(map.get("patternType")));
-        String reply = normalize(map.get("reply"));
+        String reply = normalizeReplyText(map.get("reply"));
         long cooldown = toLong(map.get("cooldown"), 0);
         long minUniqueUsers = toLong(map.get("minUniqueUsers"), 0);
         long minMentionsPerUser = toLong(map.get("minMentionsPerUser"), 0);
@@ -588,11 +596,25 @@ public class AutoReplyManager {
         long maxDelayMs = toLong(map.get("maxDelayMs"), Math.max(0, minDelayMs));
         ReplySelection replySelection = ReplySelection.fromString(normalize(map.get("replySelection")));
         boolean loopReplies = toBoolean(map.get("replyLoop"), false);
+        AutoReplyTrigger.FollowUpReply followUpReply = parseFollowUpReply(map);
         return new AutoReplyTrigger(id, pattern, patternType, reply, cooldown,
                 allow, notify, sound,
                 minUniqueUsers, minMentionsPerUser, timeWindowSec,
                 enabled, minDelayMs, maxDelayMs,
-                replySelection, loopReplies);
+                replySelection, loopReplies, followUpReply);
+    }
+
+    private static AutoReplyTrigger.FollowUpReply parseFollowUpReply(Map<?, ?> map) {
+        String reply = normalizeReplyText(map.get("followUpReply"));
+        long chancePercent = toLong(map.get("followUpChancePercent"), 100L);
+        long cooldown = toLong(map.get("followUpCooldown"), 0L);
+        long minDelayMs = toLong(map.get("followUpMinDelayMs"), 0L);
+        long maxDelayMs = toLong(map.get("followUpMaxDelayMs"), Math.max(0L, minDelayMs));
+        ReplySelection replySelection = ReplySelection.fromString(normalize(map.get("followUpReplySelection")));
+        boolean loopReplies = toBoolean(map.get("followUpReplyLoop"), false);
+        boolean enabled = toBoolean(map.get("followUpEnabled"), false);
+        return new AutoReplyTrigger.FollowUpReply(enabled, reply, chancePercent, cooldown,
+                minDelayMs, maxDelayMs, replySelection, loopReplies);
     }
 
     private static String normalize(Object value) {
@@ -604,6 +626,14 @@ public class AutoReplyManager {
             return null;
         }
         return input;
+    }
+
+    private static String normalizeReplyText(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String input = value.toString();
+        return input.isEmpty() ? null : input;
     }
 
     private static long toLong(Object value, long defaultValue) {
@@ -814,6 +844,7 @@ public class AutoReplyManager {
         private long maxDelayMillis;
         private ReplySelection replySelection;
         private boolean loopReplies;
+        private FollowUpReply followUpReply;
 
         public AutoReplyTrigger(String id, String pattern, PatternType patternType, String reply,
                 long cooldown,
@@ -821,7 +852,8 @@ public class AutoReplyManager {
                 boolean notificationEnabled, String sound,
                 long minUniqueUsers, long minMentionsPerUser, long timeWindowSec,
                 boolean enabled, long minDelayMillis, long maxDelayMillis,
-                ReplySelection replySelection, boolean loopReplies) {
+                ReplySelection replySelection, boolean loopReplies,
+                FollowUpReply followUpReply) {
             this.id = Objects.requireNonNull(id);
             this.pattern = pattern == null ? "" : pattern;
             this.patternType = patternType == null ? PatternType.PLAIN : patternType;
@@ -838,6 +870,7 @@ public class AutoReplyManager {
             this.maxDelayMillis = Math.max(this.minDelayMillis, maxDelayMillis);
             this.replySelection = replySelection == null ? ReplySelection.RANDOM : replySelection;
             this.loopReplies = loopReplies;
+            this.followUpReply = followUpReply == null ? FollowUpReply.createDisabled() : followUpReply.copy();
         }
 
         public static AutoReplyTrigger create() {
@@ -845,7 +878,7 @@ public class AutoReplyManager {
                     new ArrayList<>(), false, null,
                     0, 0, 0,
                     true, 0, 0,
-                    ReplySelection.RANDOM, false);
+                    ReplySelection.RANDOM, false, FollowUpReply.createDisabled());
         }
 
         public AutoReplyTrigger copy() {
@@ -853,7 +886,7 @@ public class AutoReplyManager {
                     allowAuthors, notificationEnabled, sound,
                     minUniqueUsers, minMentionsPerUser, timeWindowSec,
                     enabled, minDelayMillis, maxDelayMillis,
-                    replySelection, loopReplies);
+                    replySelection, loopReplies, followUpReply);
         }
 
         public AutoReplyTrigger copyWithNewId() {
@@ -861,7 +894,7 @@ public class AutoReplyManager {
                     allowAuthors, notificationEnabled, sound,
                     minUniqueUsers, minMentionsPerUser, timeWindowSec,
                     enabled, minDelayMillis, maxDelayMillis,
-                    replySelection, loopReplies);
+                    replySelection, loopReplies, followUpReply);
         }
 
         public Map<String, Object> toMap() {
@@ -887,6 +920,16 @@ public class AutoReplyManager {
             result.put("maxDelayMs", maxDelayMillis);
             result.put("replySelection", replySelection.name());
             result.put("replyLoop", loopReplies);
+            result.put("followUpEnabled", followUpReply.isEnabled());
+            if (!StringUtil.isNullOrEmpty(followUpReply.getReply())) {
+                result.put("followUpReply", followUpReply.getReply());
+            }
+            result.put("followUpChancePercent", followUpReply.getChancePercent());
+            result.put("followUpCooldown", followUpReply.getCooldown());
+            result.put("followUpMinDelayMs", followUpReply.getMinDelayMillis());
+            result.put("followUpMaxDelayMs", followUpReply.getMaxDelayMillis());
+            result.put("followUpReplySelection", followUpReply.getReplySelection().name());
+            result.put("followUpReplyLoop", followUpReply.isLoopReplies());
             return result;
         }
 
@@ -1017,9 +1060,134 @@ public class AutoReplyManager {
             this.loopReplies = loopReplies;
         }
 
+        public FollowUpReply getFollowUpReply() {
+            return followUpReply;
+        }
+
+        public void setFollowUpReply(FollowUpReply followUpReply) {
+            this.followUpReply = followUpReply == null
+                    ? FollowUpReply.createDisabled()
+                    : followUpReply.copy();
+        }
+
         @Override
         public String toString() {
             return pattern;
+        }
+
+        public static class FollowUpReply {
+
+            private boolean enabled;
+            private String reply;
+            private long chancePercent;
+            private long cooldown;
+            private long minDelayMillis;
+            private long maxDelayMillis;
+            private ReplySelection replySelection;
+            private boolean loopReplies;
+
+            public FollowUpReply(boolean enabled, String reply, long chancePercent, long cooldown,
+                    long minDelayMillis, long maxDelayMillis,
+                    ReplySelection replySelection, boolean loopReplies) {
+                this.enabled = enabled;
+                this.reply = reply == null ? "" : reply;
+                this.chancePercent = clampChance(chancePercent);
+                this.cooldown = Math.max(0, cooldown);
+                this.minDelayMillis = Math.max(0, minDelayMillis);
+                this.maxDelayMillis = Math.max(this.minDelayMillis, maxDelayMillis);
+                this.replySelection = replySelection == null ? ReplySelection.RANDOM : replySelection;
+                this.loopReplies = loopReplies;
+            }
+
+            public static FollowUpReply createDisabled() {
+                return new FollowUpReply(false, "", 100, 0, 0, 0, ReplySelection.RANDOM, false);
+            }
+
+            public FollowUpReply copy() {
+                return new FollowUpReply(enabled, reply, chancePercent, cooldown,
+                        minDelayMillis, maxDelayMillis, replySelection, loopReplies);
+            }
+
+            public boolean isEnabled() {
+                return enabled;
+            }
+
+            public void setEnabled(boolean enabled) {
+                this.enabled = enabled;
+            }
+
+            public String getReply() {
+                return reply;
+            }
+
+            public void setReply(String reply) {
+                this.reply = reply == null ? "" : reply;
+            }
+
+            public long getChancePercent() {
+                return chancePercent;
+            }
+
+            public void setChancePercent(long chancePercent) {
+                this.chancePercent = clampChance(chancePercent);
+            }
+
+            public long getCooldown() {
+                return cooldown;
+            }
+
+            public void setCooldown(long cooldown) {
+                this.cooldown = Math.max(0, cooldown);
+            }
+
+            public long getMinDelayMillis() {
+                return minDelayMillis;
+            }
+
+            public void setMinDelayMillis(long minDelayMillis) {
+                this.minDelayMillis = Math.max(0, minDelayMillis);
+                if (this.maxDelayMillis < this.minDelayMillis) {
+                    this.maxDelayMillis = this.minDelayMillis;
+                }
+            }
+
+            public long getMaxDelayMillis() {
+                return maxDelayMillis;
+            }
+
+            public void setMaxDelayMillis(long maxDelayMillis) {
+                this.maxDelayMillis = Math.max(this.minDelayMillis, maxDelayMillis);
+            }
+
+            public ReplySelection getReplySelection() {
+                return replySelection;
+            }
+
+            public void setReplySelection(ReplySelection replySelection) {
+                this.replySelection = replySelection == null ? ReplySelection.RANDOM : replySelection;
+            }
+
+            public boolean isLoopReplies() {
+                return loopReplies;
+            }
+
+            public void setLoopReplies(boolean loopReplies) {
+                this.loopReplies = loopReplies;
+            }
+
+            public boolean isConfigured() {
+                return enabled && !StringUtil.isNullOrEmpty(reply);
+            }
+
+            private static long clampChance(long chancePercent) {
+                if (chancePercent < 0) {
+                    return 0;
+                }
+                if (chancePercent > 100) {
+                    return 100;
+                }
+                return chancePercent;
+            }
         }
     }
 

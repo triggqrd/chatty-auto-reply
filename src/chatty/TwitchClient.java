@@ -1029,7 +1029,7 @@ public class TwitchClient {
     }
 
     boolean sendAutoReplyMessage(String channel, String text) {
-        return c.sendSpamProtectedMessage(channel, text, false);
+        return c.sendSpamProtectedMessage(channel, g.replaceEmojiCodes(text), false);
     }
     
     /**

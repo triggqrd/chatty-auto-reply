@@ -2,6 +2,7 @@
 package chatty;
 
 import static chatty.Irc.SSL_ERROR;
+import chatty.Irc.ConnectionWarning;
 import chatty.util.DateTime;
 import chatty.util.Debugging;
 import chatty.util.RingBuffer;
@@ -41,10 +42,19 @@ public class Connection implements Runnable {
     private String disconnectMessage = null;
 
     private int connectionCheckedCount;
+    private boolean pingOutstanding;
+    private boolean serverNotResponding;
+    private int pingTimeoutCount;
     
     private static final int CONNECT_TIMEOUT = 10*1000; // 10 seconds timeout
     private static final int SOCKET_BLOCK_TIMEOUT = 15*1000; // 15 seconds
     private static final int PING_AFTER_CHECKS = 3; // 45 seconds (3*SOCKET_BLOCK_TIMEOUT)
+    /**
+     * Once a ping has been sent and no IRC traffic arrives, allow one timeout
+     * interval to pass for a warning and then force a reconnect on the next.
+     * This keeps recovery quick without changing normal idle behavior.
+     */
+    private static final int FORCE_RECONNECT_AFTER_PING_TIMEOUTS = 2;
     
     private final String idPrefix;
     
@@ -172,7 +182,9 @@ public class Connection implements Runnable {
                 receivedLine = null;
                 activity();
             } catch (SocketTimeoutException ex) {
-                checkConnection();
+                if (checkConnection()) {
+                    break;
+                }
             } catch (SSLException ex) {
                 warning("SSL Error reading from socket: "+ex);
                 disconnectReason = SSL_ERROR;
@@ -193,6 +205,12 @@ public class Connection implements Runnable {
      */
     private void activity() {
         connectionCheckedCount = 0;
+        pingOutstanding = false;
+        pingTimeoutCount = 0;
+        if (serverNotResponding) {
+            serverNotResponding = false;
+            irc.connectionWarning(ConnectionWarning.RECOVERED);
+        }
         if (debugCounter != -1) {
             debugCounter++;
             if (debugCounter == 10) {
@@ -207,23 +225,43 @@ public class Connection implements Runnable {
      * passed time and how active the connection was before it stopped being
      * active.
      */
-    private void checkConnection() {
+    private boolean checkConnection() {
+        if (pingOutstanding) {
+            pingTimeoutCount++;
+            if (!serverNotResponding) {
+                LOGGER.log(Logging.USERINFO, "Warning: Server not responding");
+                warning("No message received from server after PING for "
+                        + SOCKET_BLOCK_TIMEOUT + "ms");
+                serverNotResponding = true;
+                irc.connectionWarning(ConnectionWarning.NO_SERVER_RESPONSE);
+                debugCounter = 0;
+            }
+            if (pingTimeoutCount >= FORCE_RECONNECT_AFTER_PING_TIMEOUTS) {
+                warning("Forcing reconnect after missing IRC server response to PING");
+                disconnectReason = Irc.ERROR_CONNECTION_CLOSED;
+                disconnectMessage = "Timed out waiting for IRC server response after PING";
+                close();
+                return true;
+            }
+            return false;
+        }
         connectionCheckedCount++;
         if (connectionCheckedCount == PING_AFTER_CHECKS) {
             send("PING");
-        } else if (connectionCheckedCount > PING_AFTER_CHECKS) {
-            LOGGER.log(Logging.USERINFO, "Warning: Server not responding");
-            warning("No message received from server after PING for "+SOCKET_BLOCK_TIMEOUT+"ms");
-            debugCounter = 0;
-            // Wait a bit longer until next Ping
-            connectionCheckedCount -= PING_AFTER_CHECKS*2;
+            pingOutstanding = true;
+            pingTimeoutCount = 0;
+            irc.connectionWarning(ConnectionWarning.PING_SENT);
         }
+        return false;
     }
     
     /**
      * Closes the connection if still connected and cleans up.
      */
     synchronized public void close() {
+        pingOutstanding = false;
+        serverNotResponding = false;
+        pingTimeoutCount = 0;
         if (connected) {
             info("Closing socket.");
             try {

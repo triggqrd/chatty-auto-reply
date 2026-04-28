@@ -56,6 +56,7 @@ public class AutoReplySequentialProgressTest {
         AutoReplyManager manager = new AutoReplyManager(settings);
         AutoReplyConfig config = createSequentialConfig();
         AutoReplyTrigger trigger = config.getProfiles().get(0).getTriggers().get(0);
+        trigger.setChancePercent(55);
         AutoReplyTrigger.FollowUpReply followUp = trigger.getFollowUpReply();
         followUp.setEnabled(true);
         followUp.setReply("after one\nafter two");
@@ -76,6 +77,7 @@ public class AutoReplySequentialProgressTest {
         AutoReplyManager reloadedManager = new AutoReplyManager(reloadedSettings);
 
         AutoReplyTrigger reloadedTrigger = reloadedManager.getConfig().getProfiles().get(0).getTriggers().get(0);
+        assertEquals(55, reloadedTrigger.getChancePercent());
         AutoReplyTrigger.FollowUpReply reloadedFollowUp = reloadedTrigger.getFollowUpReply();
         assertTrue(reloadedFollowUp.isEnabled());
         assertEquals("after one\nafter two", reloadedFollowUp.getReply());

@@ -592,6 +592,7 @@ public class AutoReplyManager {
         Object allowData = map.containsKey("authors") ? map.get("authors") : map.get("allow");
         List<String> allow = toStringList(allowData);
         boolean enabled = toBoolean(map.get("enabled"), true);
+        long chancePercent = toLong(map.get("chancePercent"), 100L);
         long minDelayMs = toLong(map.get("minDelayMs"), 0);
         long maxDelayMs = toLong(map.get("maxDelayMs"), Math.max(0, minDelayMs));
         ReplySelection replySelection = ReplySelection.fromString(normalize(map.get("replySelection")));
@@ -600,7 +601,7 @@ public class AutoReplyManager {
         return new AutoReplyTrigger(id, pattern, patternType, reply, cooldown,
                 allow, notify, sound,
                 minUniqueUsers, minMentionsPerUser, timeWindowSec,
-                enabled, minDelayMs, maxDelayMs,
+                enabled, chancePercent, minDelayMs, maxDelayMs,
                 replySelection, loopReplies, followUpReply);
     }
 
@@ -840,6 +841,7 @@ public class AutoReplyManager {
         private long minMentionsPerUser;
         private long timeWindowSec;
         private boolean enabled;
+        private long chancePercent;
         private long minDelayMillis;
         private long maxDelayMillis;
         private ReplySelection replySelection;
@@ -851,7 +853,7 @@ public class AutoReplyManager {
                 List<String> allowAuthors,
                 boolean notificationEnabled, String sound,
                 long minUniqueUsers, long minMentionsPerUser, long timeWindowSec,
-                boolean enabled, long minDelayMillis, long maxDelayMillis,
+                boolean enabled, long chancePercent, long minDelayMillis, long maxDelayMillis,
                 ReplySelection replySelection, boolean loopReplies,
                 FollowUpReply followUpReply) {
             this.id = Objects.requireNonNull(id);
@@ -866,6 +868,7 @@ public class AutoReplyManager {
             this.minMentionsPerUser = Math.max(0, minMentionsPerUser);
             this.timeWindowSec = Math.max(0, timeWindowSec);
             this.enabled = enabled;
+            this.chancePercent = clampChance(chancePercent);
             this.minDelayMillis = Math.max(0, minDelayMillis);
             this.maxDelayMillis = Math.max(this.minDelayMillis, maxDelayMillis);
             this.replySelection = replySelection == null ? ReplySelection.RANDOM : replySelection;
@@ -877,7 +880,7 @@ public class AutoReplyManager {
             return new AutoReplyTrigger(generateId(), "", PatternType.PLAIN, "", 0,
                     new ArrayList<>(), false, null,
                     0, 0, 0,
-                    true, 0, 0,
+                    true, 100, 0, 0,
                     ReplySelection.RANDOM, false, FollowUpReply.createDisabled());
         }
 
@@ -885,7 +888,7 @@ public class AutoReplyManager {
             return new AutoReplyTrigger(id, pattern, patternType, reply, cooldown,
                     allowAuthors, notificationEnabled, sound,
                     minUniqueUsers, minMentionsPerUser, timeWindowSec,
-                    enabled, minDelayMillis, maxDelayMillis,
+                    enabled, chancePercent, minDelayMillis, maxDelayMillis,
                     replySelection, loopReplies, followUpReply);
         }
 
@@ -893,7 +896,7 @@ public class AutoReplyManager {
             return new AutoReplyTrigger(generateId(), pattern, patternType, reply, cooldown,
                     allowAuthors, notificationEnabled, sound,
                     minUniqueUsers, minMentionsPerUser, timeWindowSec,
-                    enabled, minDelayMillis, maxDelayMillis,
+                    enabled, chancePercent, minDelayMillis, maxDelayMillis,
                     replySelection, loopReplies, followUpReply);
         }
 
@@ -916,6 +919,7 @@ public class AutoReplyManager {
                 result.put("sound", sound);
             }
             result.put("enabled", enabled);
+            result.put("chancePercent", chancePercent);
             result.put("minDelayMs", minDelayMillis);
             result.put("maxDelayMs", maxDelayMillis);
             result.put("replySelection", replySelection.name());
@@ -1025,6 +1029,14 @@ public class AutoReplyManager {
             this.enabled = enabled;
         }
 
+        public long getChancePercent() {
+            return chancePercent;
+        }
+
+        public void setChancePercent(long chancePercent) {
+            this.chancePercent = clampChance(chancePercent);
+        }
+
         public long getMinDelayMillis() {
             return minDelayMillis;
         }
@@ -1068,6 +1080,16 @@ public class AutoReplyManager {
             this.followUpReply = followUpReply == null
                     ? FollowUpReply.createDisabled()
                     : followUpReply.copy();
+        }
+
+        private static long clampChance(long chancePercent) {
+            if (chancePercent < 0) {
+                return 0;
+            }
+            if (chancePercent > 100) {
+                return 100;
+            }
+            return chancePercent;
         }
 
         @Override

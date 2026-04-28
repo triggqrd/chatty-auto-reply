@@ -11,6 +11,7 @@ import chatty.SleepUntilLiveManager;
 import chatty.gui.GuiUtil;
 import chatty.lang.Language;
 import chatty.util.StringUtil;
+import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -23,7 +24,6 @@ import java.awt.event.ActionListener;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import javax.swing.BoxLayout;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
@@ -40,6 +40,7 @@ import javax.swing.JScrollPane;
 import javax.swing.Scrollable;
 import javax.swing.JSpinner;
 import javax.swing.JRadioButton;
+import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
@@ -75,8 +76,10 @@ public class AutoReplySettings extends SettingsPanel {
     private final JCheckBox selfIgnoreCheck = new JCheckBox(Language.getString("settings.autoReply.selfIgnore"));
     private final JCheckBox defaultNotificationCheck = new JCheckBox(Language.getString("settings.autoReply.defaultNotification"));
     private final JComboBox<String> defaultSoundCombo = new JComboBox<>(new String[]{"", "off", "ding.wav"});
-    private final JPanel triggerEditorsPanel = new ScrollableTriggerPanel();
-    private final List<TriggerEditorPanel> triggerEditors = new ArrayList<>();
+    private final DefaultListModel<AutoReplyTrigger> triggerModel = new DefaultListModel<>();
+    private final JList<AutoReplyTrigger> triggerList = new JList<>(triggerModel);
+    private final JPanel triggerEditorContainer = new ScrollablePanel(true);
+    private TriggerEditorPanel activeTriggerEditor;
     private final JLabel validationLabel = new JLabel();
     private final JTextField sequentialChannelField = new JTextField();
     private final JButton resetAllSequentialButton = new JButton(Language.getString("settings.autoReply.sequential.resetAll"));
@@ -253,6 +256,25 @@ public class AutoReplySettings extends SettingsPanel {
         JPanel panel = createTitledPanel(Language.getString("settings.section.autoReplyTriggers"));
         panel.setLayout(new GridBagLayout());
 
+        triggerList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        triggerList.setCellRenderer(new TriggerRenderer());
+        triggerList.setVisibleRowCount(10);
+        JScrollPane triggerListScroll = new JScrollPane(triggerList);
+        triggerListScroll.setPreferredSize(new Dimension(210, 260));
+
+        triggerEditorContainer.setLayout(new BorderLayout());
+        triggerEditorContainer.setOpaque(false);
+        JScrollPane triggerEditorScroll = new JScrollPane(triggerEditorContainer);
+        triggerEditorScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        triggerEditorScroll.getVerticalScrollBar().setUnitIncrement(24);
+        triggerEditorScroll.getVerticalScrollBar().setBlockIncrement(120);
+
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, triggerListScroll, triggerEditorScroll);
+        splitPane.setBorder(BorderFactory.createEmptyBorder());
+        splitPane.setResizeWeight(0.26);
+        splitPane.setContinuousLayout(true);
+        splitPane.setOneTouchExpandable(true);
+
         JPanel sequentialControls = new JPanel(new GridBagLayout());
         sequentialControls.setOpaque(false);
         GridBagConstraints controlsGbc = new GridBagConstraints();
@@ -275,35 +297,13 @@ public class AutoReplySettings extends SettingsPanel {
         });
         sequentialControls.add(resetAllSequentialButton, controlsGbc);
 
-        triggerEditorsPanel.setLayout(new BoxLayout(triggerEditorsPanel, BoxLayout.Y_AXIS));
-        triggerEditorsPanel.setOpaque(false);
-        JScrollPane triggerScroll = new JScrollPane(triggerEditorsPanel);
-        // Slightly larger preferred size for the triggers area; actual layout will favor this panel
-        triggerScroll.setPreferredSize(new Dimension(520, 260));
-        triggerScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        triggerScroll.getHorizontalScrollBar().setUnitIncrement(24);
-        // Make mouse wheel scroll more responsive: larger unit increment and a sensible block increment
-        triggerScroll.getVerticalScrollBar().setUnitIncrement(24);
-        triggerScroll.getVerticalScrollBar().setBlockIncrement( Math.max(100, triggerScroll.getViewport().getViewRect().height - 20) );
-        // Update block increment on viewport resize so page-scroll behaves consistently
-        triggerScroll.getViewport().addChangeListener(e -> {
-            int h = triggerScroll.getViewport().getViewRect().height;
-            triggerScroll.getVerticalScrollBar().setBlockIncrement(Math.max(100, h - 20));
-        });
-
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridx = 0;
         gbc.gridy = 0;
         gbc.weightx = 1;
         gbc.weighty = 1;
         gbc.fill = GridBagConstraints.BOTH;
-        panel.add(triggerScroll, gbc);
-
-        gbc.gridy++;
-        gbc.weighty = 0;
-        gbc.insets = new Insets(6, 0, 0, 0);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        panel.add(sequentialControls, gbc);
+        panel.add(splitPane, gbc);
 
         JPanel buttons = new JPanel();
         JButton add = new JButton(Language.getString("settings.autoReply.triggers.add"));
@@ -319,11 +319,17 @@ public class AutoReplySettings extends SettingsPanel {
         panel.add(buttons, gbc);
 
         gbc.gridy++;
+        gbc.insets = new Insets(6, 0, 0, 0);
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        panel.add(sequentialControls, gbc);
+
+        gbc.gridy++;
         gbc.insets = new Insets(4, 0, 0, 0);
         gbc.fill = GridBagConstraints.HORIZONTAL;
         validationLabel.setForeground(Color.GRAY);
         panel.add(validationLabel, gbc);
 
+        showTriggerEditor(null, null);
         return panel;
     }
 
@@ -331,6 +337,11 @@ public class AutoReplySettings extends SettingsPanel {
         profileList.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 showProfile(profileList.getSelectedValue());
+            }
+        });
+        triggerList.addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                showTriggerEditor(profileList.getSelectedValue(), triggerList.getSelectedValue());
             }
         });
 
@@ -501,25 +512,21 @@ public class AutoReplySettings extends SettingsPanel {
         trigger.setNotificationEnabled(config.isDefaultNotification());
         trigger.setSound(config.getDefaultSound());
         profile.addTrigger(trigger);
-        addTriggerEditor(profile, trigger);
-        triggerEditorsPanel.revalidate();
-        triggerEditorsPanel.repaint();
+        triggerModel.addElement(trigger);
+        triggerList.setSelectedValue(trigger, true);
         refreshValidation();
         refreshSequentialIndicators();
     }
 
-    private void addTriggerEditor(AutoReplyProfile profile, AutoReplyTrigger trigger) {
-        TriggerEditorPanel editor = new TriggerEditorPanel(profile, trigger);
-        triggerEditors.add(editor);
-        triggerEditorsPanel.add(editor);
-    }
-
     private void duplicateTrigger(TriggerEditorPanel editor) {
         AutoReplyTrigger copy = editor.trigger.copyWithNewId();
-        editor.profile.addTrigger(copy);
-        addTriggerEditor(editor.profile, copy);
-        triggerEditorsPanel.revalidate();
-        triggerEditorsPanel.repaint();
+        int index = editor.profile.getTriggers().indexOf(editor.trigger) + 1;
+        if (index < 0 || index > editor.profile.getTriggers().size()) {
+            index = editor.profile.getTriggers().size();
+        }
+        editor.profile.getTriggers().add(index, copy);
+        triggerModel.insertElementAt(copy, index);
+        triggerList.setSelectedValue(copy, true);
         refreshValidation();
     }
 
@@ -535,27 +542,69 @@ public class AutoReplySettings extends SettingsPanel {
             return;
         }
         editor.profile.getTriggers().remove(editor.trigger);
-        triggerEditors.remove(editor);
-        triggerEditorsPanel.remove(editor);
-        triggerEditorsPanel.revalidate();
-        triggerEditorsPanel.repaint();
+        int removedIndex = triggerList.getSelectedIndex();
+        triggerModel.removeElement(editor.trigger);
+        if (!triggerModel.isEmpty()) {
+            int nextIndex = Math.max(0, Math.min(removedIndex, triggerModel.size() - 1));
+            triggerList.setSelectedIndex(nextIndex);
+        }
+        else {
+            showTriggerEditor(editor.profile, null);
+        }
         refreshValidation();
     }
 
     private void showProfile(AutoReplyProfile profile) {
-        // Hide during rebuild to prevent intermediate layout passes
-        triggerEditorsPanel.setVisible(false);
-        triggerEditors.clear();
-        triggerEditorsPanel.removeAll();
+        AutoReplyTrigger selectedTrigger = triggerList.getSelectedValue();
+        String selectedTriggerId = selectedTrigger != null ? selectedTrigger.getId() : null;
+        triggerModel.clear();
         if (profile != null) {
             for (AutoReplyTrigger trigger : profile.getTriggers()) {
-                addTriggerEditor(profile, trigger);
+                triggerModel.addElement(trigger);
             }
         }
-        triggerEditorsPanel.setVisible(true);
-        triggerEditorsPanel.revalidate();
-        triggerEditorsPanel.repaint();
+        selectTrigger(selectedTriggerId);
         refreshValidation();
+    }
+
+    private void selectTrigger(String preferredTriggerId) {
+        if (triggerModel.isEmpty()) {
+            triggerList.clearSelection();
+            showTriggerEditor(profileList.getSelectedValue(), null);
+            return;
+        }
+        if (!StringUtil.isNullOrEmpty(preferredTriggerId)) {
+            for (int i = 0; i < triggerModel.size(); i++) {
+                if (preferredTriggerId.equals(triggerModel.getElementAt(i).getId())) {
+                    triggerList.setSelectedIndex(i);
+                    return;
+                }
+            }
+        }
+        triggerList.setSelectedIndex(0);
+    }
+
+    private void showTriggerEditor(AutoReplyProfile profile, AutoReplyTrigger trigger) {
+        triggerEditorContainer.removeAll();
+        activeTriggerEditor = null;
+        if (profile != null && trigger != null) {
+            activeTriggerEditor = new TriggerEditorPanel(profile, trigger);
+            triggerEditorContainer.add(activeTriggerEditor, BorderLayout.NORTH);
+        }
+        else {
+            JLabel placeholder = new JLabel(Language.getString("settings.autoReply.triggers.help"));
+            placeholder.setForeground(Color.GRAY);
+            placeholder.setBorder(new EmptyBorder(10, 10, 10, 10));
+            triggerEditorContainer.add(placeholder, BorderLayout.NORTH);
+        }
+        triggerEditorContainer.revalidate();
+        triggerEditorContainer.repaint();
+        SwingUtilities.invokeLater(() -> {
+            Component scroll = SwingUtilities.getAncestorOfClass(JScrollPane.class, triggerEditorContainer);
+            if (scroll instanceof JScrollPane) {
+                ((JScrollPane) scroll).getVerticalScrollBar().setValue(0);
+            }
+        });
     }
 
     private void refreshValidation() {
@@ -608,9 +657,9 @@ public class AutoReplySettings extends SettingsPanel {
             SwingUtilities.invokeLater(this::refreshSequentialIndicators);
             return;
         }
-        for (TriggerEditorPanel editor : triggerEditors) {
-            editor.updateSequentialIndicator();
-            editor.updateFollowUpSequentialIndicator();
+        if (activeTriggerEditor != null) {
+            activeTriggerEditor.updateSequentialIndicator();
+            activeTriggerEditor.updateFollowUpSequentialIndicator();
         }
     }
 
@@ -748,6 +797,24 @@ public class AutoReplySettings extends SettingsPanel {
         return editorItem.toString().trim();
     }
 
+    private JButton createEmojiButton(JTextArea target) {
+        JButton button = new JButton("Emoji");
+        GuiUtil.smallButtonInsets(button);
+        button.setToolTipText(EMOJI_CODE_TOOLTIP);
+        button.addActionListener(e -> openEmojiDialogForInsert(target));
+        return button;
+    }
+
+    private void openEmojiDialogForInsert(JTextArea target) {
+        if (target == null || dialog == null || dialog.getMainOwner() == null) {
+            return;
+        }
+        dialog.getMainOwner().openEmojiDialogForInsert(text -> {
+            target.requestFocusInWindow();
+            target.replaceSelection(text);
+        });
+    }
+
     private static class ActiveProfileItem {
 
         final String id;
@@ -781,6 +848,41 @@ public class AutoReplySettings extends SettingsPanel {
         }
     }
 
+    private class TriggerRenderer extends DefaultListCellRenderer {
+
+        @Override
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
+            String label = "";
+            if (value instanceof AutoReplyTrigger) {
+                AutoReplyTrigger trigger = (AutoReplyTrigger) value;
+                String name = StringUtil.isNullOrEmpty(trigger.getPattern())
+                        ? Language.getString("settings.autoReply.trigger.unnamed")
+                        : trigger.getPattern();
+                String replyMode = trigger.getReplySelection() == ReplySelection.SEQUENTIAL
+                        ? Language.getString("settings.autoReply.trigger.replyMode.sequential")
+                        : Language.getString("settings.autoReply.trigger.replyMode.random");
+                String enabled = trigger.isEnabled() ? "On" : "Off";
+                String followUp = trigger.getFollowUpReply() != null && trigger.getFollowUpReply().isEnabled()
+                        ? " • 2nd"
+                        : "";
+                String chance = trigger.getChancePercent() < 100 ? " • " + trigger.getChancePercent() + "%" : "";
+                label = String.format("<html><b>%s</b><br><span style='color:#777777;'>%s • %s%s%s</span></html>",
+                        escapeHtml(name),
+                        enabled,
+                        replyMode,
+                        chance,
+                        followUp);
+            }
+            return super.getListCellRendererComponent(list, label, index, isSelected, cellHasFocus);
+        }
+
+        private String escapeHtml(String input) {
+            return input.replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;");
+        }
+    }
+
     private static class ActiveProfileRenderer extends DefaultListCellRenderer {
 
         @Override
@@ -796,7 +898,9 @@ public class AutoReplySettings extends SettingsPanel {
         private final AutoReplyTrigger trigger;
         private final JTextField patternField;
         private final JTextArea repliesArea;
+        private final JButton replyEmojiButton;
         private final JTextField allowField;
+        private final JSpinner chanceSpinner;
         private final JSpinner minDelaySpinner;
         private final JSpinner maxDelaySpinner;
         private final JSpinner cooldownSpinner;
@@ -814,6 +918,7 @@ public class AutoReplySettings extends SettingsPanel {
         private final JPanel sequentialRow;
         private final JCheckBox followUpEnabledCheck;
         private final JTextArea followUpRepliesArea;
+        private final JButton followUpEmojiButton;
         private final JSpinner followUpChanceSpinner;
         private final JSpinner followUpMinDelaySpinner;
         private final JSpinner followUpMaxDelaySpinner;
@@ -830,23 +935,20 @@ public class AutoReplySettings extends SettingsPanel {
             this.profile = profile;
             this.trigger = trigger;
 
-                setLayout(new GridBagLayout());
-                setAlignmentX(Component.LEFT_ALIGNMENT);
-                setOpaque(false);
-                // Slightly reduced padding to make each trigger editor more compact while preserving clarity
-                setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(70, 70, 70)),
-                    new EmptyBorder(6, 6, 6, 6)));
+            setLayout(new GridBagLayout());
+            setOpaque(false);
+            setBorder(new EmptyBorder(8, 8, 8, 8));
 
-                GridBagConstraints gbc = new GridBagConstraints();
-                // Tighter insets reduce wasted space between controls
-                gbc.insets = new Insets(2, 3, 2, 3);
-                gbc.anchor = GridBagConstraints.WEST;
+            GridBagConstraints gbc = new GridBagConstraints();
+            gbc.insets = new Insets(2, 3, 2, 3);
+            gbc.anchor = GridBagConstraints.WEST;
 
             enabledCheck = new JCheckBox(Language.getString("settings.autoReply.trigger.enabledToggle"));
+            enabledCheck.setOpaque(false);
             enabledCheck.setSelected(trigger.isEnabled());
             enabledCheck.addActionListener(e -> {
                 trigger.setEnabled(enabledCheck.isSelected());
+                triggerList.repaint();
                 refreshValidation();
             });
             gbc.gridx = 0;
@@ -858,13 +960,13 @@ public class AutoReplySettings extends SettingsPanel {
             patternTypeCombo.setSelectedItem(trigger.getPatternType());
             patternTypeCombo.addActionListener(e -> trigger.setPatternType((PatternType) patternTypeCombo.getSelectedItem()));
             gbc.gridx = 1;
-            // Keep the pattern type combo compact so more space is available for the pattern field
             patternTypeCombo.setPreferredSize(new Dimension(120, patternTypeCombo.getPreferredSize().height));
             add(patternTypeCombo, gbc);
 
             patternField = new JTextField(trigger.getPattern());
             patternField.getDocument().addDocumentListener(documentListener(() -> {
                 trigger.setPattern(patternField.getText().trim());
+                triggerList.repaint();
                 refreshValidation();
             }));
             gbc.gridx = 2;
@@ -899,7 +1001,24 @@ public class AutoReplySettings extends SettingsPanel {
             primaryGbc.fill = GridBagConstraints.HORIZONTAL;
             primaryGbc.anchor = GridBagConstraints.NORTHWEST;
 
-            repliesArea = new JTextArea(trigger.getReply(), 3, 20);
+            JPanel primaryToolbar = new JPanel(new GridBagLayout());
+            primaryToolbar.setOpaque(false);
+            GridBagConstraints primaryToolbarGbc = new GridBagConstraints();
+            primaryToolbarGbc.gridx = 0;
+            primaryToolbarGbc.gridy = 0;
+            primaryToolbarGbc.weightx = 1;
+            primaryToolbarGbc.anchor = GridBagConstraints.WEST;
+            primaryToolbar.add(new JLabel(""), primaryToolbarGbc);
+            primaryToolbarGbc.gridx = 1;
+            primaryToolbarGbc.weightx = 0;
+            replyEmojiButton = createEmojiButton(repliesArea = new JTextArea());
+            primaryToolbar.add(replyEmojiButton, primaryToolbarGbc);
+            primaryGbc.gridy = 0;
+            primaryReplyPanel.add(primaryToolbar, primaryGbc);
+
+            repliesArea.setText(trigger.getReply());
+            repliesArea.setRows(3);
+            repliesArea.setColumns(20);
             repliesArea.setLineWrap(true);
             repliesArea.setWrapStyleWord(true);
             repliesArea.setToolTipText(EMOJI_CODE_TOOLTIP);
@@ -914,9 +1033,8 @@ public class AutoReplySettings extends SettingsPanel {
             }));
             JScrollPane repliesScroll = new JScrollPane(repliesArea);
             repliesScroll.setPreferredSize(new Dimension(220, 70));
-            // Make reply area scroll reasonably responsive as well
             repliesScroll.getVerticalScrollBar().setUnitIncrement(16);
-            primaryGbc.gridy = 0;
+            primaryGbc.gridy = 1;
             primaryGbc.weighty = 1;
             primaryGbc.fill = GridBagConstraints.BOTH;
             primaryReplyPanel.add(repliesScroll, primaryGbc);
@@ -943,6 +1061,7 @@ public class AutoReplySettings extends SettingsPanel {
                         ? ReplySelection.SEQUENTIAL
                         : ReplySelection.RANDOM);
                 loopRepliesCheck.setEnabled(sequentialReplyMode.isSelected());
+                triggerList.repaint();
                 updateSequentialIndicator();
             };
             randomReplyMode.addActionListener(replyModeListener);
@@ -965,7 +1084,7 @@ public class AutoReplySettings extends SettingsPanel {
             modeGbc.weightx = 1;
             replyModeRow.add(loopRepliesCheck, modeGbc);
 
-            primaryGbc.gridy = 1;
+            primaryGbc.gridy = 2;
             primaryGbc.weighty = 0;
             primaryGbc.fill = GridBagConstraints.HORIZONTAL;
             primaryReplyPanel.add(replyModeRow, primaryGbc);
@@ -992,8 +1111,14 @@ public class AutoReplySettings extends SettingsPanel {
             });
             sequentialRow.add(resetSequentialButton, seqGbc);
 
-            primaryGbc.gridy = 2;
+            primaryGbc.gridy = 3;
             primaryReplyPanel.add(sequentialRow, primaryGbc);
+
+            chanceSpinner = new JSpinner(new SpinnerNumberModel(trigger.getChancePercent(), 0L, 100L, 1L));
+            chanceSpinner.addChangeListener(e -> {
+                trigger.setChancePercent(((Number) chanceSpinner.getValue()).longValue());
+                triggerList.repaint();
+            });
 
             long minDelay = trigger.getMinDelayMillis();
             long maxDelay = Math.max(trigger.getMaxDelayMillis(), minDelay);
@@ -1021,11 +1146,12 @@ public class AutoReplySettings extends SettingsPanel {
 
             JPanel timingRow = new JPanel(new GridBagLayout());
             timingRow.setOpaque(false);
-            addLabeledSpinner(timingRow, Language.getString("settings.autoReply.trigger.minDelay"), minDelaySpinner, 0);
-            addLabeledSpinner(timingRow, Language.getString("settings.autoReply.trigger.maxDelay"), maxDelaySpinner, 2);
-            addLabeledSpinner(timingRow, Language.getString("settings.autoReply.trigger.cooldown"), cooldownSpinner, 4);
+            addLabeledSpinner(timingRow, Language.getString("settings.autoReply.trigger.chance"), chanceSpinner, 0);
+            addLabeledSpinner(timingRow, Language.getString("settings.autoReply.trigger.minDelay"), minDelaySpinner, 2);
+            addLabeledSpinner(timingRow, Language.getString("settings.autoReply.trigger.maxDelay"), maxDelaySpinner, 4);
+            addLabeledSpinner(timingRow, Language.getString("settings.autoReply.trigger.cooldown"), cooldownSpinner, 6);
 
-            primaryGbc.gridy = 3;
+            primaryGbc.gridy = 4;
             primaryReplyPanel.add(timingRow, primaryGbc);
 
             minUsersSpinner = new JSpinner(new SpinnerNumberModel(trigger.getMinUniqueUsers(), 0L, Long.MAX_VALUE, 1L));
@@ -1113,12 +1239,19 @@ public class AutoReplySettings extends SettingsPanel {
             followUpEnabledCheck.setSelected(followUp.isEnabled());
             followUpEnabledCheck.addActionListener(e -> {
                 followUp.setEnabled(followUpEnabledCheck.isSelected());
+                triggerList.repaint();
                 updateFollowUpControls();
                 refreshValidation();
             });
             followUpPanel.add(followUpEnabledCheck, followGbc);
+            followGbc.gridx = 1;
+            followGbc.anchor = GridBagConstraints.EAST;
+            followUpEmojiButton = createEmojiButton(followUpRepliesArea = new JTextArea());
+            followUpPanel.add(followUpEmojiButton, followGbc);
 
-            followUpRepliesArea = new JTextArea(followUp.getReply(), 3, 20);
+            followUpRepliesArea.setText(followUp.getReply());
+            followUpRepliesArea.setRows(3);
+            followUpRepliesArea.setColumns(20);
             followUpRepliesArea.setLineWrap(true);
             followUpRepliesArea.setWrapStyleWord(true);
             followUpRepliesArea.setToolTipText(EMOJI_CODE_TOOLTIP);
@@ -1137,6 +1270,7 @@ public class AutoReplySettings extends SettingsPanel {
             followGbc.gridy++;
             followGbc.gridx = 0;
             followGbc.gridwidth = 2;
+            followGbc.anchor = GridBagConstraints.WEST;
             followGbc.fill = GridBagConstraints.BOTH;
             followGbc.weightx = 1;
             followGbc.weighty = 1;
@@ -1164,6 +1298,7 @@ public class AutoReplySettings extends SettingsPanel {
                         ? ReplySelection.SEQUENTIAL
                         : ReplySelection.RANDOM);
                 followUpLoopRepliesCheck.setEnabled(followUpSequentialReplyMode.isSelected() && followUpEnabledCheck.isSelected());
+                triggerList.repaint();
                 updateFollowUpSequentialIndicator();
             };
             followUpRandomReplyMode.addActionListener(followUpReplyModeListener);
@@ -1226,7 +1361,10 @@ public class AutoReplySettings extends SettingsPanel {
             followUpMinDelaySpinner = new JSpinner(followUpMinDelayModel);
             followUpMaxDelaySpinner = new JSpinner(followUpMaxDelayModel);
             followUpCooldownSpinner = new JSpinner(new SpinnerNumberModel(followUp.getCooldown(), 0L, Long.MAX_VALUE, 1L));
-            followUpChanceSpinner.addChangeListener(e -> followUp.setChancePercent(((Number) followUpChanceSpinner.getValue()).longValue()));
+            followUpChanceSpinner.addChangeListener(e -> {
+                followUp.setChancePercent(((Number) followUpChanceSpinner.getValue()).longValue());
+                triggerList.repaint();
+            });
             followUpMinDelaySpinner.addChangeListener(e -> {
                 long value = ((Number) followUpMinDelaySpinner.getValue()).longValue();
                 followUp.setMinDelayMillis(value);
@@ -1252,27 +1390,17 @@ public class AutoReplySettings extends SettingsPanel {
             followGbc.gridy++;
             followUpPanel.add(followUpTimingRow, followGbc);
 
-            JPanel replyStagesRow = new JPanel(new GridBagLayout());
-            replyStagesRow.setOpaque(false);
-            GridBagConstraints stagesGbc = new GridBagConstraints();
-            stagesGbc.gridx = 0;
-            stagesGbc.gridy = 0;
-            stagesGbc.weightx = 1;
-            stagesGbc.fill = GridBagConstraints.BOTH;
-            stagesGbc.anchor = GridBagConstraints.NORTHWEST;
-            stagesGbc.insets = new Insets(0, 0, 0, 6);
-            replyStagesRow.add(primaryReplyPanel, stagesGbc);
-            stagesGbc.gridx = 1;
-            stagesGbc.insets = new Insets(0, 6, 0, 0);
-            replyStagesRow.add(followUpPanel, stagesGbc);
-
             gbc.gridy = 1;
             gbc.gridx = 0;
             gbc.gridwidth = 5;
             gbc.weightx = 1;
             gbc.fill = GridBagConstraints.BOTH;
             gbc.insets = new Insets(6, 0, 0, 0);
-            add(replyStagesRow, gbc);
+            add(primaryReplyPanel, gbc);
+
+            gbc.gridy = 2;
+            gbc.insets = new Insets(8, 0, 0, 0);
+            add(followUpPanel, gbc);
 
             updateFollowUpControls();
             updateSequentialIndicator();
@@ -1294,6 +1422,7 @@ public class AutoReplySettings extends SettingsPanel {
             AutoReplyManager.AutoReplyTrigger.FollowUpReply followUp = trigger.getFollowUpReply();
             boolean enabled = followUp != null && followUp.isEnabled();
             followUpRepliesArea.setEnabled(enabled);
+            followUpEmojiButton.setEnabled(enabled);
             followUpChanceSpinner.setEnabled(enabled);
             followUpMinDelaySpinner.setEnabled(enabled);
             followUpMaxDelaySpinner.setEnabled(enabled);
@@ -1381,7 +1510,13 @@ public class AutoReplySettings extends SettingsPanel {
         }
     }
 
-    private static class ScrollableTriggerPanel extends JPanel implements Scrollable {
+    private static class ScrollablePanel extends JPanel implements Scrollable {
+
+        private final boolean trackViewportWidth;
+
+        ScrollablePanel(boolean trackViewportWidth) {
+            this.trackViewportWidth = trackViewportWidth;
+        }
 
         @Override
         public Dimension getPreferredScrollableViewportSize() {
@@ -1402,7 +1537,7 @@ public class AutoReplySettings extends SettingsPanel {
 
         @Override
         public boolean getScrollableTracksViewportWidth() {
-            return false;
+            return trackViewportWidth;
         }
 
         @Override

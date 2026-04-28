@@ -162,6 +162,11 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                 continue;
             }
 
+            if (!trigger.shouldAttempt()) {
+                state.reset();
+                break;
+            }
+
             String reply = trigger.chooseReply(state, channel);
             scheduleAutoReply(trigger, state, channel, reply, user.getName(), now);
             break;
@@ -480,6 +485,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         private final long timeWindowMillis;
         private final long requiredUniqueUsers;
         private final long requiredMentionsPerUser;
+        private final long chancePercent;
         private final long minDelayMillis;
         private final long maxDelayMillis;
         private final TriggerState state;
@@ -499,6 +505,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                                 long timeWindowMillis,
                                 long requiredUniqueUsers,
                                 long requiredMentionsPerUser,
+                                long chancePercent,
                                 long minDelayMillis,
                                 long maxDelayMillis,
                                 TriggerState state,
@@ -517,6 +524,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             this.timeWindowMillis = timeWindowMillis;
             this.requiredUniqueUsers = requiredUniqueUsers;
             this.requiredMentionsPerUser = requiredMentionsPerUser;
+            this.chancePercent = chancePercent;
             this.minDelayMillis = minDelayMillis;
             this.maxDelayMillis = maxDelayMillis;
             this.state = state;
@@ -556,6 +564,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             long timeWindow = Math.max(0L, trigger.getTimeWindowSec()) * 1000L;
             long requiredUsers = trigger.getMinUniqueUsers() > 0 ? trigger.getMinUniqueUsers() : 1L;
             long requiredMentions = trigger.getMinMentionsPerUser() > 0 ? trigger.getMinMentionsPerUser() : 1L;
+            long chancePercent = Math.max(0L, Math.min(100L, trigger.getChancePercent()));
             long minDelay = Math.max(0L, trigger.getMinDelayMillis());
             long maxDelay = Math.max(minDelay, trigger.getMaxDelayMillis());
             if (state == null) {
@@ -565,7 +574,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
 
             return new PreparedTrigger(trigger.getId(), regex, plain, replies, allow,
                     trigger.isNotificationEnabled(), trigger.getSound(), trigger.getPattern(), cooldown,
-                    timeWindow, requiredUsers, requiredMentions, minDelay, maxDelay, state,
+                    timeWindow, requiredUsers, requiredMentions, chancePercent, minDelay, maxDelay, state,
                     trigger.getReplySelection(), trigger.isLoopReplies(), followUp);
         }
 
@@ -630,6 +639,16 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             if (replySelection == ReplySelection.SEQUENTIAL) {
                 state.advanceSequentialIndex(channel, replies, loopReplies);
             }
+        }
+
+        private boolean shouldAttempt() {
+            if (replies.isEmpty() || chancePercent <= 0) {
+                return false;
+            }
+            if (chancePercent >= 100) {
+                return true;
+            }
+            return ThreadLocalRandom.current().nextLong(100) < chancePercent;
         }
 
         private boolean shouldNotify(boolean defaultNotify) {

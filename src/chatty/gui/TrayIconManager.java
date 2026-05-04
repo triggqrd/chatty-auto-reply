@@ -4,9 +4,11 @@ package chatty.gui;
 import chatty.lang.Language;
 import chatty.util.IconManager;
 import chatty.util.IconManager.CustomIcon;
+import chatty.util.MiscUtil;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.awt.event.ItemListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.logging.Logger;
@@ -27,6 +29,7 @@ public class TrayIconManager {
     private final TrayIcon trayIcon;
     private final PopupMenu popup;
     private MenuItem statusItem;
+    private CheckboxMenuItem macShowInCmdTabItem;
 
     private boolean iconAdded;
     
@@ -43,6 +46,10 @@ public class TrayIconManager {
             MenuItem showItem = new MenuItem(Language.getString("trayCm.show"));
             showItem.setActionCommand("show");
             popup.add(showItem);
+            if (MiscUtil.OS_MAC) {
+                macShowInCmdTabItem = new CheckboxMenuItem("Show in Command+Tab");
+                popup.add(macShowInCmdTabItem);
+            }
             MenuItem exitItem = new MenuItem(Language.getString("trayCm.exit"));
             exitItem.setActionCommand("exit");
             popup.add(exitItem);
@@ -122,6 +129,18 @@ public class TrayIconManager {
                 
             });
             popup.addActionListener(listener);
+        }
+    }
+
+    public void addMacShowInCmdTabListener(ItemListener listener) {
+        if (macShowInCmdTabItem != null && listener != null) {
+            macShowInCmdTabItem.addItemListener(listener);
+        }
+    }
+
+    public void setMacShowInCmdTabSelected(boolean selected) {
+        if (macShowInCmdTabItem != null) {
+            macShowInCmdTabItem.setState(selected);
         }
     }
     

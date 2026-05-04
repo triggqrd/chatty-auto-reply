@@ -216,6 +216,8 @@ public class LookSettings extends SettingsPanel {
                 d.addSimpleBooleanSetting("macScreenMenuBar"));
         SettingsUtil.addStandardSetting(macOptions, "macSystemAppearance", 1,
                 d.addSimpleBooleanSetting("macSystemAppearance"));
+        SettingsUtil.addStandardSetting(macOptions, "macShowInCmdTab", 2,
+                d.addSimpleBooleanSetting("macShowInCmdTab"));
         
         //--------------------------
         // Add tabs

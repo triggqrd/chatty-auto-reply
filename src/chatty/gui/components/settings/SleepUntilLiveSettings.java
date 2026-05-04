@@ -72,9 +72,10 @@ public class SleepUntilLiveSettings extends JPanel {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.getColumnModel().getColumn(0).setPreferredWidth(160);
         table.getColumnModel().getColumn(1).setPreferredWidth(200);
-        JScrollPane scroll = new JScrollPane(table);
+        JScrollPane scroll = new BoundaryAwareScrollPane(table);
         scroll.setBorder(BorderFactory.createTitledBorder("Streamer \u2192 Profile pairs"));
         scroll.setPreferredSize(new java.awt.Dimension(400, 180));
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
         add(scroll, gbc);
 
         // Buttons

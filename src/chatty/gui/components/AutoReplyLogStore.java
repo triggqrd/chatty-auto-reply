@@ -176,7 +176,12 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
                     ? "Channel: (none)"
                     : "Channel: " + entry.getChannel();
             lines.add(String.format("[%s] %s | Trigger: %s | Profile: %s", time, channelLabel, entry.getTrigger(), entry.getProfile()));
-            lines.add("Sent: " + entry.getReply());
+            if (entry.isSent()) {
+                lines.add("Sent: " + entry.getReply());
+            }
+            else {
+                lines.add("Skipped: " + entry.getNote());
+            }
             lines.add("");
 
             Files.write(file, lines, StandardCharsets.UTF_8,
@@ -221,14 +226,23 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
         private final String reply;
         private final String profile;
         private final String channel;
+        private final boolean sent;
+        private final String note;
 
         public AutoReplyLogEntry(long triggeredAtMillis, long sentAtMillis, String trigger, String reply, String profile, String channel) {
+            this(triggeredAtMillis, sentAtMillis, trigger, reply, profile, channel, true, "");
+        }
+
+        public AutoReplyLogEntry(long triggeredAtMillis, long sentAtMillis, String trigger, String reply,
+                String profile, String channel, boolean sent, String note) {
             this.triggeredAtMillis = triggeredAtMillis;
             this.sentAtMillis = sentAtMillis;
             this.trigger = trigger == null ? "" : trigger;
             this.reply = reply == null ? "" : reply;
             this.profile = profile == null ? "" : profile;
             this.channel = channel == null ? "" : channel;
+            this.sent = sent;
+            this.note = note == null ? "" : note;
         }
 
         public static AutoReplyLogEntry fromEvent(AutoReplyEvent event) {
@@ -241,7 +255,9 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
                     event.getTriggerName(),
                     event.getReplyText(),
                     event.getProfileName(),
-                    event.getChannel());
+                    event.getChannel(),
+                    event.isSent(),
+                    event.getNote());
         }
 
         public long getTriggeredAtMillis() {
@@ -268,6 +284,14 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
             return channel;
         }
 
+        public boolean isSent() {
+            return sent;
+        }
+
+        public String getNote() {
+            return note;
+        }
+
         public Map<String, Object> toMap() {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("triggeredAt", triggeredAtMillis);
@@ -276,6 +300,8 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
             result.put("reply", reply);
             result.put("profile", profile);
             result.put("channel", channel);
+            result.put("sent", sent);
+            result.put("note", note);
             return result;
         }
 
@@ -290,7 +316,9 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
             String reply = toString(map.get("reply"));
             String profile = toString(map.get("profile"));
             String channel = toString(map.get("channel"));
-            return new AutoReplyLogEntry(triggered, sent, trigger, reply, profile, channel);
+            boolean wasSent = toBoolean(map.get("sent"), true);
+            String note = toString(map.get("note"));
+            return new AutoReplyLogEntry(triggered, sent, trigger, reply, profile, channel, wasSent, note);
         }
 
         private static long toLong(Object value) {
@@ -310,6 +338,16 @@ public class AutoReplyLogStore implements AutoReplyService.Listener {
 
         private static String toString(Object value) {
             return value == null ? "" : value.toString();
+        }
+
+        private static boolean toBoolean(Object value, boolean defaultValue) {
+            if (value instanceof Boolean) {
+                return (Boolean) value;
+            }
+            if (value instanceof String) {
+                return Boolean.parseBoolean((String) value);
+            }
+            return defaultValue;
         }
     }
 }

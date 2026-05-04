@@ -14,9 +14,17 @@ public class AutoReplyEvent {
     private final String channel;
     private final String user;
     private final String replyText;
+    private final boolean sent;
+    private final String note;
 
     public AutoReplyEvent(long matchedAtMillis, long sentAtMillis, String profileName,
                           String triggerName, String channel, String user, String replyText) {
+        this(matchedAtMillis, sentAtMillis, profileName, triggerName, channel, user, replyText, true, "");
+    }
+
+    public AutoReplyEvent(long matchedAtMillis, long sentAtMillis, String profileName,
+                          String triggerName, String channel, String user, String replyText,
+                          boolean sent, String note) {
         this.matchedAtMillis = matchedAtMillis;
         this.sentAtMillis = sentAtMillis;
         this.profileName = Objects.requireNonNull(profileName);
@@ -24,6 +32,8 @@ public class AutoReplyEvent {
         this.channel = Objects.requireNonNull(channel);
         this.user = Objects.requireNonNull(user);
         this.replyText = Objects.requireNonNull(replyText);
+        this.sent = sent;
+        this.note = note == null ? "" : note;
     }
 
     public long getMatchedAtMillis() {
@@ -35,6 +45,9 @@ public class AutoReplyEvent {
     }
 
     public long getDelayMillis() {
+        if (!sent || sentAtMillis <= 0) {
+            return 0L;
+        }
         return sentAtMillis - matchedAtMillis;
     }
 
@@ -56,5 +69,13 @@ public class AutoReplyEvent {
 
     public String getReplyText() {
         return replyText;
+    }
+
+    public boolean isSent() {
+        return sent;
+    }
+
+    public String getNote() {
+        return note;
     }
 }

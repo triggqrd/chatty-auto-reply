@@ -514,12 +514,17 @@ public class TwitchClient {
     /**
      * Enters or exits low-power tray mode.  When suspended, non-essential
      * background tasks (stream info, emotes, followers, user cache cleanup)
-     * are paused.  IRC, auto-reply, sleep-until-live, and EventSub keep
-     * running normally.
+     * are paused. IRC, auto-reply, native notifications, and chat logging keep
+     * running. Sleep-until-live keeps running at a slower poll interval, and
+     * IRC reconnects use a slower capped backoff while minimized.
      */
     public void setSuspended(boolean suspended) {
         api.setSuspended(suspended);
         c.users.setSuspended(suspended);
+        c.setLowPowerReconnect(suspended);
+        if (sleepUntilLiveManager != null) {
+            sleepUntilLiveManager.setSuspended(suspended);
+        }
         if (suspended) {
             try {
                 settings.saveSettingsToJson(false);

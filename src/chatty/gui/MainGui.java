@@ -127,6 +127,7 @@ import chatty.util.dnd.DockPopout;
 import chatty.util.gif.FocusUpdates;
 import chatty.util.gif.GifUtil;
 import chatty.util.history.HistoryUtil;
+import chatty.util.NativeNotifications;
 import chatty.util.seventv.WebPUtil;
 import chatty.util.tts.TextToSpeech;
 import java.util.function.Consumer;
@@ -196,6 +197,10 @@ public class MainGui extends JFrame implements Runnable {
     private StyleManager styleManager;
     private TrayIconManager trayIcon;
     private javax.swing.Timer guiStateTimer;
+    private static final int MINIMIZED_CHAT_BACKLOG_LIMIT = 5000;
+    private final Deque<PendingChatMessage> minimizedChatBacklog = new ArrayDeque<>();
+    private volatile boolean lowPowerChatBacklogActive;
+    private int minimizedChatBacklogDropped;
     private final StateUpdater state = new StateUpdater();
     private WindowStateManager windowStateManager;
     protected DockedDialogManager dockedDialogs;
@@ -280,6 +285,8 @@ public class MainGui extends JFrame implements Runnable {
         
         // Tray/Notifications
         trayIcon = new TrayIconManager();
+        trayIcon.setMacShowInCmdTabSelected(client.settings.getBoolean("macShowInCmdTab"));
+        trayIcon.addMacShowInCmdTabListener(e -> setMacShowInCmdTabFromTray(e.getStateChange() == ItemEvent.SELECTED));
         trayIcon.addActionListener(new TrayMenuListener());
         if (client.settings.getBoolean("trayIconAlways")) {
             trayIcon.setIconVisible(true);
@@ -1950,6 +1957,17 @@ EventLog.setMain(eventLog);
         }
         
     }
+
+    private void setMacShowInCmdTabFromTray(boolean selected) {
+        boolean previous = client.settings.getBoolean("macShowInCmdTab");
+        client.settings.setBoolean("macShowInCmdTab", selected);
+        if (previous != selected) {
+            JOptionPane.showMessageDialog(MainGui.this,
+                    "Restart Chatty for the Command+Tab visibility change to take effect.",
+                    "Restart required",
+                    JOptionPane.INFORMATION_MESSAGE);
+        }
+    }
     
     /**
      * Listener for the Main Menu
@@ -1962,7 +1980,14 @@ EventLog.setMain(eventLog);
             boolean state = e.getStateChange() == ItemEvent.SELECTED;
 
             if (setting != null) {
+                boolean previous = client.settings.getBoolean(setting);
                 client.settings.setBoolean(setting, state);
+                if (previous != state && setting.equals("macShowInCmdTab")) {
+                    JOptionPane.showMessageDialog(MainGui.this,
+                            "Restart Chatty for the Command+Tab visibility change to take effect.",
+                            "Restart required",
+                            JOptionPane.INFORMATION_MESSAGE);
+                }
             }
         }
 
@@ -3594,16 +3619,41 @@ EventLog.setMain(eventLog);
             notificationManager.commandNotification(channel, title, text, fakeItem);
         });
     }
+
+    public void showAutoReplyNotification(String channel, String trigger, String reply, boolean followUp) {
+        GuiUtil.edt(() -> {
+            String title = StringUtil.isNullOrEmpty(channel)
+                    ? "[Auto Reply]"
+                    : String.format("[Auto Reply] %s", channel);
+            String stage = followUp ? "Second reply" : "Reply";
+            String triggerText = compactNotificationText(trigger, 80);
+            String replyText = compactNotificationText(reply, 120);
+            String message = String.format("%s | Trigger: %s | Reply: %s",
+                    stage, triggerText, replyText);
+            showNotification(title, message, Color.BLACK, Color.WHITE,
+                    new NotificationWindowData(null, channel));
+        });
+    }
+
+    private String compactNotificationText(String input, int maxLength) {
+        String compact = input == null ? "" : input.replaceAll("\\s+", " ").trim();
+        if (compact.length() <= maxLength) {
+            return compact;
+        }
+        return compact.substring(0, Math.max(0, maxLength - 3)).trim() + "...";
+    }
     
     public void showNotification(String title, String message, Color foreground, Color background, NotificationWindowData data) {
         long setting = client.settings.getLong("nType");
         if (setting == NotificationSettings.NOTIFICATION_TYPE_CUSTOM) {
-            notificationWindowManager.showMessage(title, message, foreground, background, data);
+            if (!NativeNotifications.show(title, message)) {
+                notificationWindowManager.showMessage(title, message, foreground, background, data);
+            }
         } else if (setting == NotificationSettings.NOTIFICATION_TYPE_TRAY) {
             trayIcon.displayInfo(title, message);
         } else if (setting == NotificationSettings.NOTIFICATION_TYPE_COMMAND) {
             GuiUtil.showCommandNotification(client.settings.getString("nCommand"),
-                    title, message, data.channel);
+                    title, message, data != null ? data.channel : null);
         }
         eventLog.add(new chatty.gui.components.eventlog.Event(
                 chatty.gui.components.eventlog.Event.Type.NOTIFICATION,
@@ -3665,6 +3715,15 @@ EventLog.setMain(eventLog);
     }
     
     public void printMessage(User user, String text2, boolean action, MsgTags tags0) {
+        if (lowPowerChatBacklogActive) {
+            logMinimizedChatMessage(user, text2, action, tags0);
+            enqueueMinimizedChatMessage(user, text2, action, tags0);
+            return;
+        }
+        printMessageInternal(user, text2, action, tags0, false);
+    }
+
+    private void printMessageInternal(User user, String text2, boolean action, MsgTags tags0, boolean replayFromBacklog) {
         client.resolveSourceData(user, tags0, tags1 -> {
             
         
@@ -3760,7 +3819,7 @@ EventLog.setMain(eventLog);
                     }
                 }
                 
-                boolean allowLog = !tags.isHistoricMsg();
+                boolean allowLog = !replayFromBacklog && !tags.isHistoricMsg();
                 if ((!ignored || client.settings.getBoolean("logIgnored"))
                         && allowLog) {
                     client.chatLog.bits(chan.getFilename(), user, bitsAmount);
@@ -3772,23 +3831,27 @@ EventLog.setMain(eventLog);
                 // Do stuff if highlighted, without printing message
                 if (highlighted) {
                     highlightMatches = highlighter.getLastTextMatches();
-                    if (!highlighter.getLastMatchNoNotification()) {
-                        channels.setChannelHighlighted(chan);
-                    } else {
-                        channels.setChannelNewMessage(chan);
-                    }
-                    notificationManager.highlight(user, localUser, text, tags, isOwnMessage, whisper, bitsAmount > 0, highlighter.getLastMatchItem());
-                    TextToSpeech.get(client.settings).message(user, text, tags, isOwnMessage);
-                } else if (!ignored) {
-                    if (whisper) {
-                        notificationManager.whisper(user, localUser, text, isOwnMessage);
-                    } else {
-                        notificationManager.message(user, localUser, text, tags, isOwnMessage,
-                                bitsAmount > 0);
+                    if (!replayFromBacklog) {
+                        if (!highlighter.getLastMatchNoNotification()) {
+                            channels.setChannelHighlighted(chan);
+                        } else {
+                            channels.setChannelNewMessage(chan);
+                        }
+                        notificationManager.highlight(user, localUser, text, tags, isOwnMessage, whisper, bitsAmount > 0, highlighter.getLastMatchItem());
                         TextToSpeech.get(client.settings).message(user, text, tags, isOwnMessage);
                     }
-                    if (!isOwnMessage) {
-                        channels.setChannelNewMessage(chan);
+                } else if (!ignored) {
+                    if (!replayFromBacklog) {
+                        if (whisper) {
+                            notificationManager.whisper(user, localUser, text, isOwnMessage);
+                        } else {
+                            notificationManager.message(user, localUser, text, tags, isOwnMessage,
+                                    bitsAmount > 0);
+                            TextToSpeech.get(client.settings).message(user, text, tags, isOwnMessage);
+                        }
+                        if (!isOwnMessage) {
+                            channels.setChannelNewMessage(chan);
+                        }
                     }
                 }
                 
@@ -3899,7 +3962,9 @@ EventLog.setMain(eventLog);
                     }
                 }
                 
-                CopyMessages.copyMessage(client.settings, user, text, highlighted);
+                if (!replayFromBacklog) {
+                    CopyMessages.copyMessage(client.settings, user, text, highlighted);
+                }
                 
                 // Update User
                 String hypeChatAmount = tags.getHypeChatAmountText();
@@ -3918,6 +3983,74 @@ EventLog.setMain(eventLog);
         
         
         });
+    }
+
+    private void logMinimizedChatMessage(User user, String text, boolean action, MsgTags tags) {
+        if (user == null) {
+            return;
+        }
+        String logText = client.settings.getLong("emojiZWJ") > 0 ? EmojiUtil.decodeZWJ(text) : text;
+        String filename = user.getRoom() != null ? user.getRoom().getFilename() : user.getChannel();
+        if (StringUtil.isNullOrEmpty(filename)) {
+            return;
+        }
+        int bitsAmount = tags != null ? tags.getBits() : 0;
+        if (bitsAmount > 0) {
+            client.chatLog.bits(filename, user, bitsAmount);
+        }
+        client.chatLog.message(filename, user, logText, action, null);
+    }
+
+    private void enqueueMinimizedChatMessage(User user, String text, boolean action, MsgTags tags) {
+        synchronized (minimizedChatBacklog) {
+            if (minimizedChatBacklog.size() >= MINIMIZED_CHAT_BACKLOG_LIMIT) {
+                minimizedChatBacklog.removeFirst();
+                minimizedChatBacklogDropped++;
+            }
+            minimizedChatBacklog.addLast(new PendingChatMessage(user, text, action, tags));
+        }
+    }
+
+    private void flushMinimizedChatBacklog() {
+        List<PendingChatMessage> backlog;
+        int dropped;
+        synchronized (minimizedChatBacklog) {
+            if (minimizedChatBacklog.isEmpty() && minimizedChatBacklogDropped == 0) {
+                return;
+            }
+            backlog = new ArrayList<>(minimizedChatBacklog);
+            minimizedChatBacklog.clear();
+            dropped = minimizedChatBacklogDropped;
+            minimizedChatBacklogDropped = 0;
+        }
+        GuiUtil.edt(() -> {
+            if (dropped > 0) {
+                Channel panel = channels.getLastActiveChannel();
+                if (panel != null) {
+                    printInfo(panel, InfoMessage.createInfo(String.format(
+                            "[Low Power] Skipped %d older minimized chat messages in the UI backlog. Full chat was still logged.",
+                            dropped)));
+                }
+            }
+            for (PendingChatMessage message : backlog) {
+                printMessageInternal(message.user, message.text, message.action, message.tags, true);
+            }
+        });
+    }
+
+    private static final class PendingChatMessage {
+
+        private final User user;
+        private final String text;
+        private final boolean action;
+        private final MsgTags tags;
+
+        private PendingChatMessage(User user, String text, boolean action, MsgTags tags) {
+            this.user = user;
+            this.text = text;
+            this.action = action;
+            this.tags = tags == null ? MsgTags.EMPTY : tags;
+        }
     }
     
     public void printSubscriberMessage(final User user, final String text,
@@ -5679,6 +5812,8 @@ EventLog.setMain(eventLog);
                         WebPUtil.runIfWebPAvailable(() -> {});
                     }
                     WebPUtil.setUseWebP(bool);
+                } else if (setting.equals("macShowInCmdTab")) {
+                    trayIcon.setMacShowInCmdTabSelected(bool);
                 }
                 if (setting.startsWith("title") || setting.equals("tabsChanTitles")) {
                     updateState(true);
@@ -5970,9 +6105,12 @@ EventLog.setMain(eventLog);
      * shows the tray icon, suspends non-essential background tasks, and
      * refreshes the tray status text.
      *
-     * IRC, auto-reply, sleep-until-live, and EventSub keep running normally.
+     * IRC, auto-reply, native notifications, and chat logging keep running.
+     * Sleep-until-live switches to a slower interval, and IRC reconnect uses
+     * a slower capped backoff.
      */
     private void enterPerformanceMode() {
+        lowPowerChatBacklogActive = true;
         getContentPane().setIgnoreRepaint(true);
         if (guiStateTimer != null) {
             guiStateTimer.stop();
@@ -5990,11 +6128,13 @@ EventLog.setMain(eventLog);
      * repaint so the UI is fresh.
      */
     private void exitPerformanceMode() {
+        lowPowerChatBacklogActive = false;
         client.setSuspended(false);
         if (guiStateTimer != null) {
             guiStateTimer.start();
         }
         getContentPane().setIgnoreRepaint(false);
+        flushMinimizedChatBacklog();
         getContentPane().repaint();
         updateTrayStatus();
     }

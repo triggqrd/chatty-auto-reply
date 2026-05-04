@@ -224,6 +224,7 @@ public class SettingsManager {
         
         settings.addBoolean("macScreenMenuBar", true);
         settings.addBoolean("macSystemAppearance", true);
+        settings.addBoolean("macShowInCmdTab", false);
         
         settings.addLong("dialogFontSize", -1);
 

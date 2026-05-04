@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
@@ -32,8 +33,9 @@ import org.json.simple.JSONValue;
  * When the streamer goes offline the profile is deactivated and the manager
  * returns to idle polling.
  *
- * <p>Polling runs on a background daemon thread every
- * {@value #POLL_INTERVAL_SECONDS} seconds so as not to overwhelm the API.
+ * <p>Polling runs on a background daemon thread. It checks more slowly while
+ * Chatty is minimized so auto-reply can keep working without frequent API
+ * work while the UI is hidden.
  */
 public class SleepUntilLiveManager {
 
@@ -43,7 +45,10 @@ public class SleepUntilLiveManager {
     public static final String SETTING_ENABLED = "sleepUntilLiveEnabled";
 
     /** How often (seconds) to check whether a configured streamer is live. */
-    private static final long POLL_INTERVAL_SECONDS = 60L;
+    private static final long ACTIVE_POLL_INTERVAL_SECONDS = 60L;
+
+    /** Minimized low-power poll interval. */
+    private static final long SUSPENDED_POLL_INTERVAL_SECONDS = 300L;
 
     /** Short initial delay so the app is fully initialized before the first poll. */
     private static final long INITIAL_DELAY_SECONDS = 10L;
@@ -59,8 +64,12 @@ public class SleepUntilLiveManager {
     });
 
     private final Object lock = new Object();
+    private final Object schedulerLock = new Object();
     private List<StreamerProfilePair> pairs = new ArrayList<>();
     private boolean enabled = false;
+    private volatile boolean suspended = false;
+    private volatile boolean shutdown = false;
+    private ScheduledFuture<?> pollTask;
 
     /** Which streamer's pair is currently live and has activated auto-reply, or null. */
     private String activatedStreamer = null;
@@ -72,7 +81,7 @@ public class SleepUntilLiveManager {
         this.autoReplyManager = Objects.requireNonNull(autoReplyManager);
         this.settings = Objects.requireNonNull(settings);
         loadFromSettings();
-        scheduler.scheduleWithFixedDelay(this::poll, INITIAL_DELAY_SECONDS, POLL_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        schedulePolling(INITIAL_DELAY_SECONDS);
     }
 
     // -------------------------------------------------------------------------
@@ -98,13 +107,21 @@ public class SleepUntilLiveManager {
             this.pairs = new ArrayList<>(config.pairs);
         }
         saveToSettings(config);
-        scheduler.schedule(this::poll, 2L, TimeUnit.SECONDS);
+        scheduler.schedule(this::pollSafely, 2L, TimeUnit.SECONDS);
     }
 
     public Config getConfig() {
         synchronized (lock) {
             return new Config(enabled, new ArrayList<>(pairs));
         }
+    }
+
+    public void setSuspended(boolean suspended) {
+        if (this.suspended == suspended) {
+            return;
+        }
+        this.suspended = suspended;
+        schedulePolling(suspended ? currentPollIntervalSeconds() : 2L);
     }
 
     /**
@@ -131,11 +148,46 @@ public class SleepUntilLiveManager {
     }
 
     public void shutdown() {
+        shutdown = true;
+        synchronized (schedulerLock) {
+            if (pollTask != null) {
+                pollTask.cancel(false);
+                pollTask = null;
+            }
+        }
         scheduler.shutdownNow();
     }
 
     // -------------------------------------------------------------------------
     // Polling and activation
+
+    private long currentPollIntervalSeconds() {
+        return suspended ? SUSPENDED_POLL_INTERVAL_SECONDS : ACTIVE_POLL_INTERVAL_SECONDS;
+    }
+
+    private void schedulePolling(long initialDelaySeconds) {
+        synchronized (schedulerLock) {
+            if (shutdown) {
+                return;
+            }
+            if (pollTask != null) {
+                pollTask.cancel(false);
+            }
+            pollTask = scheduler.scheduleWithFixedDelay(
+                    this::pollSafely,
+                    initialDelaySeconds,
+                    currentPollIntervalSeconds(),
+                    TimeUnit.SECONDS);
+        }
+    }
+
+    private void pollSafely() {
+        try {
+            poll();
+        } catch (Exception ex) {
+            LOGGER.log(Level.WARNING, "Sleep-Until-Live poll failed", ex);
+        }
+    }
 
     private void poll() {
         boolean isEnabled;

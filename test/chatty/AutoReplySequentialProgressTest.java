@@ -57,6 +57,7 @@ public class AutoReplySequentialProgressTest {
         AutoReplyConfig config = createSequentialConfig();
         AutoReplyTrigger trigger = config.getProfiles().get(0).getTriggers().get(0);
         trigger.setChancePercent(55);
+        trigger.setNotificationEnabled(true);
         AutoReplyTrigger.FollowUpReply followUp = trigger.getFollowUpReply();
         followUp.setEnabled(true);
         followUp.setReply("after one\nafter two");
@@ -64,6 +65,7 @@ public class AutoReplySequentialProgressTest {
         followUp.setCooldown(42);
         followUp.setMinDelayMillis(2500);
         followUp.setMaxDelayMillis(5000);
+        followUp.setNotificationEnabled(true);
         followUp.setReplySelection(ReplySelection.SEQUENTIAL);
         followUp.setLoopReplies(true);
         manager.applyConfig(config);
@@ -78,6 +80,7 @@ public class AutoReplySequentialProgressTest {
 
         AutoReplyTrigger reloadedTrigger = reloadedManager.getConfig().getProfiles().get(0).getTriggers().get(0);
         assertEquals(55, reloadedTrigger.getChancePercent());
+        assertTrue(reloadedTrigger.isNotificationEnabled());
         AutoReplyTrigger.FollowUpReply reloadedFollowUp = reloadedTrigger.getFollowUpReply();
         assertTrue(reloadedFollowUp.isEnabled());
         assertEquals("after one\nafter two", reloadedFollowUp.getReply());
@@ -85,6 +88,7 @@ public class AutoReplySequentialProgressTest {
         assertEquals(42, reloadedFollowUp.getCooldown());
         assertEquals(2500, reloadedFollowUp.getMinDelayMillis());
         assertEquals(5000, reloadedFollowUp.getMaxDelayMillis());
+        assertTrue(reloadedFollowUp.isNotificationEnabled());
         assertEquals(ReplySelection.SEQUENTIAL, reloadedFollowUp.getReplySelection());
         assertTrue(reloadedFollowUp.isLoopReplies());
     }

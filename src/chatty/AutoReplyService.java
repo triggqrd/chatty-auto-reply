@@ -68,7 +68,6 @@ public class AutoReplyService implements AutoReplyManager.Listener {
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(new TriggerThreadFactory());
 
     private boolean selfIgnore = true;
-    private boolean defaultNotification;
     private String defaultSound;
     private long globalCooldownMillis = 0L;
     private long nextGlobalAvailable = 0L;
@@ -164,6 +163,8 @@ public class AutoReplyService implements AutoReplyManager.Listener {
 
             if (!trigger.shouldAttempt()) {
                 state.reset();
+                emitAutoReplySkipped(trigger.getPatternDisplay(), channel, user.getName(), now,
+                        String.format("Chance roll failed (%d%%)", trigger.getChancePercent()));
                 break;
             }
 
@@ -221,9 +222,9 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         if (progressToStore != null) {
             manager.storeSequentialProgress(channel, trigger.id, progressToStore.getIndex(), progressToStore.getReply());
         }
-        if (trigger.shouldNotify(defaultNotification)) {
+        if (trigger.shouldNotify()) {
             gui.printSystem(trigger.buildNotificationMessage());
-            gui.triggerCommandNotification(channel, "[Auto Reply] %s", trigger.notificationBody(), null);
+            gui.showAutoReplyNotification(channel, trigger.getPatternDisplay(), reply, false);
         }
         printAutoReplyMessage(channel, reply);
         playSoundIfConfigured(trigger.resolveSound(defaultSound), trigger.id);
@@ -238,6 +239,15 @@ public class AutoReplyService implements AutoReplyManager.Listener {
     }
 
     private void emitAutoReplyEvent(String triggerName, String channel, String reply, String user, long matchedAtMillis, long sentAtMillis) {
+        emitAutoReplyEvent(triggerName, channel, reply, user, matchedAtMillis, sentAtMillis, true, "");
+    }
+
+    private void emitAutoReplySkipped(String triggerName, String channel, String user, long matchedAtMillis, String note) {
+        emitAutoReplyEvent(triggerName, channel, "", user, matchedAtMillis, 0L, false, note);
+    }
+
+    private void emitAutoReplyEvent(String triggerName, String channel, String reply, String user,
+            long matchedAtMillis, long sentAtMillis, boolean sent, String note) {
         for (Listener listener : listeners) {
             try {
                 AutoReplyProfile profile = resolveActiveProfile(manager.getConfig());
@@ -249,7 +259,9 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                         triggerName,
                         channel,
                         user != null ? user : "",
-                        reply
+                        reply,
+                        sent,
+                        note
                 );
                 listener.autoReplySent(event);
             }
@@ -269,6 +281,8 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             return;
         }
         if (!followUp.shouldAttempt()) {
+            emitAutoReplySkipped(trigger.getPatternDisplay() + " (follow-up)", channel, user, sentAtMillis,
+                    String.format("Second reply chance roll failed (%d%%)", followUp.getChancePercent()));
             return;
         }
         if (followUp.replySelection == ReplySelection.SEQUENTIAL) {
@@ -321,6 +335,10 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         }
         if (progressToStore != null) {
             manager.storeSequentialProgress(channel, followUp.id, progressToStore.getIndex(), progressToStore.getReply());
+        }
+        if (followUp.shouldNotify()) {
+            gui.printSystem(followUp.buildNotificationMessage(trigger.getPatternDisplay()));
+            gui.showAutoReplyNotification(channel, trigger.getPatternDisplay(), reply, true);
         }
         printAutoReplyMessage(channel, reply);
         emitAutoReplyEvent(trigger.getPatternDisplay() + " (follow-up)", channel, reply, user, matchedAtMillis, sentAtMillis);
@@ -397,7 +415,6 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             triggers = prepared;
             triggersSnapshot = prepared.toArray(new PreparedTrigger[0]);
             selfIgnore = config.isSelfIgnore();
-            defaultNotification = config.isDefaultNotification();
             defaultSound = config.getDefaultSound();
             globalCooldownMillis = Math.max(0L, globalCooldown) * 1000L;
             if (nextGlobalAvailable < System.currentTimeMillis()) {
@@ -651,16 +668,16 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             return ThreadLocalRandom.current().nextLong(100) < chancePercent;
         }
 
-        private boolean shouldNotify(boolean defaultNotify) {
-            return notify || defaultNotify;
+        private long getChancePercent() {
+            return chancePercent;
+        }
+
+        private boolean shouldNotify() {
+            return notify;
         }
 
         private String buildNotificationMessage() {
             return String.format("[Auto Reply] Triggered: %s", patternDisplay);
-        }
-
-        private String notificationBody() {
-            return String.format("Triggered: %s", patternDisplay);
         }
 
         private String getPatternDisplay() {
@@ -704,12 +721,13 @@ public class AutoReplyService implements AutoReplyManager.Listener {
         private final long cooldownMillis;
         private final long minDelayMillis;
         private final long maxDelayMillis;
+        private final boolean notify;
         private final TriggerState state;
         private final ReplySelection replySelection;
         private final boolean loopReplies;
 
         private PreparedFollowUp(String id, List<String> replies, long chancePercent, long cooldownMillis,
-                long minDelayMillis, long maxDelayMillis, TriggerState state,
+                long minDelayMillis, long maxDelayMillis, boolean notify, TriggerState state,
                 ReplySelection replySelection, boolean loopReplies) {
             this.id = id;
             this.replies = replies;
@@ -717,6 +735,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             this.cooldownMillis = cooldownMillis;
             this.minDelayMillis = minDelayMillis;
             this.maxDelayMillis = maxDelayMillis;
+            this.notify = notify;
             this.state = state;
             this.replySelection = replySelection == null ? ReplySelection.RANDOM : replySelection;
             this.loopReplies = loopReplies;
@@ -740,7 +759,7 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             long maxDelay = Math.max(minDelay, followUpReply.getMaxDelayMillis());
             long cooldown = Math.max(0L, followUpReply.getCooldown()) * 1000L;
             return new PreparedFollowUp(id, replies, followUpReply.getChancePercent(), cooldown,
-                    minDelay, maxDelay, state, followUpReply.getReplySelection(),
+                    minDelay, maxDelay, followUpReply.isNotificationEnabled(), state, followUpReply.getReplySelection(),
                     followUpReply.isLoopReplies());
         }
 
@@ -752,6 +771,10 @@ public class AutoReplyService implements AutoReplyManager.Listener {
                 return true;
             }
             return ThreadLocalRandom.current().nextLong(100) < chancePercent;
+        }
+
+        private long getChancePercent() {
+            return chancePercent;
         }
 
         private String chooseReply(String channel) {
@@ -770,6 +793,14 @@ public class AutoReplyService implements AutoReplyManager.Listener {
             if (replySelection == ReplySelection.SEQUENTIAL) {
                 state.advanceSequentialIndex(channel, replies, loopReplies);
             }
+        }
+
+        private boolean shouldNotify() {
+            return notify;
+        }
+
+        private String buildNotificationMessage(String patternDisplay) {
+            return String.format("[Auto Reply] Second reply triggered: %s", patternDisplay);
         }
 
         private long nextDelayMillis() {

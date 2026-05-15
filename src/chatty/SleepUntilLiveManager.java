@@ -33,9 +33,10 @@ import org.json.simple.JSONValue;
  * When the streamer goes offline the profile is deactivated and the manager
  * returns to idle polling.
  *
- * <p>Polling runs on a background daemon thread. It checks more slowly while
- * Chatty is minimized so auto-reply can keep working without frequent API
- * work while the UI is hidden.
+ * <p>Polling runs on a background daemon thread at the same cadence whether
+ * Chatty is foregrounded or minimized — the whole point of the feature is to
+ * react quickly when a streamer goes live, and the Helix /streams call is
+ * cheap enough that there's no reason to throttle it while minimized.
  */
 public class SleepUntilLiveManager {
 
@@ -47,8 +48,12 @@ public class SleepUntilLiveManager {
     /** How often (seconds) to check whether a configured streamer is live. */
     private static final long ACTIVE_POLL_INTERVAL_SECONDS = 60L;
 
-    /** Minimized low-power poll interval. */
-    private static final long SUSPENDED_POLL_INTERVAL_SECONDS = 300L;
+    /**
+     * Minimized poll interval. Kept equal to the active interval so we don't
+     * miss a streamer going live just because the UI is hidden — users were
+     * having to maximize Chatty to force an immediate poll.
+     */
+    private static final long SUSPENDED_POLL_INTERVAL_SECONDS = 60L;
 
     /** Short initial delay so the app is fully initialized before the first poll. */
     private static final long INITIAL_DELAY_SECONDS = 10L;
@@ -211,6 +216,20 @@ public class SleepUntilLiveManager {
             if (isStreamerLive(pair.streamer)) {
                 if (!pair.streamer.equals(currentlyActivated)) {
                     activate(pair);
+                }
+                else {
+                    // Already activated — but the join may have silently
+                    // failed earlier (e.g. IRC was mid-reconnect under
+                    // low-power backoff, so joinChannel returned a
+                    // NOT_REGISTERED error and never retried). Re-issue the
+                    // join if the channel isn't open yet.
+                    String channel = "#" + pair.streamer;
+                    if (!client.isChannelOpen(channel)) {
+                        LOGGER.log(Level.INFO,
+                                "Sleep-Until-Live: retrying join for {0}",
+                                pair.streamer);
+                        SwingUtilities.invokeLater(() -> client.joinChannel(channel));
+                    }
                 }
                 return;
             }

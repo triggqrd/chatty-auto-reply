@@ -400,6 +400,12 @@ public class EventSubManager {
             c.reconnect();
         }
     }
+
+    public void setSuspended(boolean suspended) {
+        if (c != null) {
+            c.setSuspended(suspended);
+        }
+    }
     
     public void tokenUpdated() {
         c.tokenUpdated();

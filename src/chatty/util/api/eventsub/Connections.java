@@ -57,6 +57,7 @@ public class Connections {
      * Topics waiting to be added while they are still being removed.
      */
     private final Set<Topic> toAdd = new HashSet<>();
+    private final Set<Topic> suspendedTopics = new HashSet<>();
     
     private final Set<Topic> requestPending = new HashSet<>();
     
@@ -64,6 +65,8 @@ public class Connections {
     private int maxTotalCost = 0;
     
     private int connIdCounter;
+    private boolean suspended;
+    private boolean shutdown;
     
     public Connections(URI server, ConnectionsMessageHandler handler, TwitchApi api) {
         this.connections = new HashMap<>();
@@ -73,6 +76,11 @@ public class Connections {
         timer.schedule(new TimerTask() {
             @Override
             public void run() {
+                synchronized (Connections.this) {
+                    if (suspended || shutdown) {
+                        return;
+                    }
+                }
                 checkConnection();
                 checkRetry();
                 // Unregister first, which will also check if topic is to be added
@@ -83,6 +91,15 @@ public class Connections {
     }
     
     public synchronized boolean addTopic(Topic topic) {
+        if (shutdown) {
+            return false;
+        }
+        if (suspended) {
+            Debugging.println("es", "Add Topic: %s (suspended)", topic);
+            removeEqual(toRemove, topic);
+            suspendedTopics.add(prepareTopicForResume(topic));
+            return true;
+        }
         // If a topic will be removed, it's not really added
         if (hasTopic(topic) && !toRemove.contains(topic)) {
             Debugging.println("es", "Add Topic: %s (already added)", topic);
@@ -99,6 +116,10 @@ public class Connections {
     }
     
     private synchronized boolean addTopicInternal(Topic topic) {
+        if (suspended || shutdown) {
+            suspendedTopics.add(prepareTopicForResume(topic));
+            return true;
+        }
         for (Connection c : connections.values()) {
             if (c.addTopic(topic)) {
                 Debugging.println("es", "Add Topic: %s (added to %s)", topic, c.id);
@@ -139,6 +160,10 @@ public class Connections {
         errorTopics.remove(topic);
         removedAuthTopics.remove(topic);
         toAdd.remove(topic);
+        removeEqual(suspendedTopics, topic);
+        if (suspended || shutdown) {
+            return;
+        }
         
         // Need the object that may have the id set (none may be found)
         Topic existingTopic = null;
@@ -252,6 +277,9 @@ public class Connections {
     }
     
     public synchronized String getStatus() {
+        if (suspended) {
+            return "Suspended";
+        }
         return connections.toString();
     }
     
@@ -275,6 +303,9 @@ public class Connections {
     }
     
     public synchronized boolean isConnected() {
+        if (suspended) {
+            return false;
+        }
         if (connections.isEmpty()) {
             return false;
         }
@@ -292,19 +323,27 @@ public class Connections {
     }
     
     public synchronized void disconnect() {
+        shutdown = true;
         for (Connection c : connections.values()) {
             c.disconnect();
         }
+        connections.clear();
         timer.cancel();
     }
     
     public synchronized void reconnect() {
+        if (suspended || shutdown) {
+            return;
+        }
         for (Connection c : connections.values()) {
             c.reconnect();
         }
     }
     
     public synchronized void checkConnection() {
+        if (suspended || shutdown) {
+            return;
+        }
         for (Connection c : connections.values()) {
             c.checkTimeout();
         }
@@ -337,6 +376,73 @@ public class Connections {
             }
         }
         return null;
+    }
+
+    public synchronized void setSuspended(boolean suspended) {
+        if (shutdown || this.suspended == suspended) {
+            return;
+        }
+        this.suspended = suspended;
+        if (suspended) {
+            suspendedTopics.clear();
+            collectDesiredTopics(suspendedTopics);
+            for (Connection c : connections.values()) {
+                c.disconnect();
+            }
+            connections.clear();
+            requestPending.clear();
+            toAdd.clear();
+            toRemove.clear();
+            totalCost = 0;
+            maxTotalCost = 0;
+            LOGGER.info("[EventSub] Suspended");
+        }
+        else {
+            Set<Topic> topics = new HashSet<>(suspendedTopics);
+            suspendedTopics.clear();
+            LOGGER.info("[EventSub] Resuming " + topics.size() + " topics");
+            for (Topic topic : topics) {
+                addTopicInternal(topic);
+            }
+        }
+    }
+
+    private void collectDesiredTopics(Set<Topic> result) {
+        for (Connection c : connections.values()) {
+            for (Topic topic : c.getTopics()) {
+                if (!toRemove.contains(topic)) {
+                    result.add(prepareTopicForResume(topic));
+                }
+            }
+        }
+        for (Topic topic : errorTopics) {
+            result.add(prepareTopicForResume(topic));
+        }
+        for (Topic topic : errorLimitReachedTopics) {
+            result.add(prepareTopicForResume(topic));
+        }
+        for (Topic topic : removedAuthTopics) {
+            result.add(prepareTopicForResume(topic));
+        }
+        for (Topic topic : toAdd) {
+            result.add(prepareTopicForResume(topic));
+        }
+    }
+
+    private static Topic prepareTopicForResume(Topic topic) {
+        Topic copy = topic.copy();
+        copy.setId(null);
+        copy.setCost(0);
+        return copy;
+    }
+
+    private static void removeEqual(Set<Topic> set, Topic topic) {
+        Iterator<Topic> it = set.iterator();
+        while (it.hasNext()) {
+            if (it.next().equals(topic)) {
+                it.remove();
+            }
+        }
     }
     
     private MessageHandler createHandler(int id) {
@@ -478,6 +584,10 @@ public class Connections {
         api.addEventSub(topic.make(sessionId), r -> {
             if (!r.hasError) {
                 synchronized (Connections.this) {
+                    if (suspended || shutdown || getConnection(c.id) != c) {
+                        requestPending.remove(topic);
+                        return;
+                    }
                     // Check if connection has reconnected in the meantime
                     if (sessionId.equals(c.getSessionId())) {
                         totalCost = r.totalCost;
@@ -492,6 +602,10 @@ public class Connections {
             else {
                 boolean reportError = false;
                 synchronized (Connections.this) {
+                    if (suspended || shutdown || getConnection(c.id) != c) {
+                        requestPending.remove(topic);
+                        return;
+                    }
                     // If registering failed, but it has to be removed anyway,
                     // don't add to error sets
                     if (!toRemove.contains(topic)) {
@@ -577,6 +691,10 @@ public class Connections {
         api.removeEventSub(topic.getId(), r -> {
             if (r == 204 || r == 404) {
                 synchronized (Connections.this) {
+                    if (suspended || shutdown) {
+                        requestPending.remove(topic);
+                        return;
+                    }
                     if (topic.getCost() > 0 && r == 204) {
                         totalCost -= topic.getCost();
                     }
@@ -590,6 +708,10 @@ public class Connections {
             }
             else {
                 synchronized (Connections.this) {
+                    if (suspended || shutdown) {
+                        requestPending.remove(topic);
+                        return;
+                    }
                     topic.increaseErrorCount();
                     requestPending.remove(topic);
                 }
@@ -638,6 +760,12 @@ public class Connections {
     public synchronized void tokenUpdated() {
         Set<Topic> topics = new HashSet<>(removedAuthTopics);
         removedAuthTopics.clear();
+        if (suspended || shutdown) {
+            for (Topic topic : topics) {
+                suspendedTopics.add(prepareTopicForResume(topic));
+            }
+            return;
+        }
         for (Topic topic : topics) {
             addTopicInternal(topic);
         }

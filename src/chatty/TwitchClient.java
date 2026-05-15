@@ -200,6 +200,8 @@ public class TwitchClient {
     private final SendMessageManager sendMessageManager;
     private AutoReplyService autoReplyService;
     private SleepUntilLiveManager sleepUntilLiveManager;
+    private Messages messages;
+    private volatile boolean suspended;
     
     /**
      * Holds the UserManager instance, which manages all the user objects.
@@ -363,7 +365,8 @@ public class TwitchClient {
 
         historyManager = new HistoryManager(settings);
         
-        c = new TwitchConnection(new Messages(), settings, "main", roomManager);
+        messages = new Messages();
+        c = new TwitchConnection(messages, settings, "main", roomManager);
         c.setUserSettings(new User.UserSettings(
                 settings.getInt("userDialogMessageLimit"),
                 usercolorManager, addressbook, usericonManager));
@@ -519,11 +522,16 @@ public class TwitchClient {
      * IRC reconnects use a slower capped backoff while minimized.
      */
     public void setSuspended(boolean suspended) {
+        this.suspended = suspended;
         api.setSuspended(suspended);
         c.users.setSuspended(suspended);
         c.setLowPowerReconnect(suspended);
         if (sleepUntilLiveManager != null) {
             sleepUntilLiveManager.setSuspended(suspended);
+        }
+        eventSub.setSuspended(suspended);
+        if (!suspended && messages != null) {
+            messages.refreshEventSubListenForOpenChannels();
         }
         if (suspended) {
             try {
@@ -532,6 +540,10 @@ public class TwitchClient {
                 LOGGER.log(java.util.logging.Level.WARNING, "Failed to save settings on suspend", ex);
             }
         }
+    }
+
+    public boolean isSuspended() {
+        return suspended;
     }
 
     public void init() {
@@ -3548,10 +3560,23 @@ public class TwitchClient {
                 eventSub.listenPoints(user.getStream());
             }
         }
+
+        private void refreshEventSubListenForOpenChannels() {
+            for (Room room : c.getOpenRooms()) {
+                User localUser = c.getExistingUser(room.getChannel(), c.getUsername());
+                if (localUser != null) {
+                    checkEventSubListen(localUser);
+                }
+            }
+        }
         
         @Override
         public void onChannelJoined(User user) {
             channelFavorites.addJoined(user.getRoom());
+            if (isSuspended()) {
+                chatLog.info(user.getRoom().getFilename(), "You have joined " + user.getRoom().getDisplayName(), null);
+                return;
+            }
             
             g.printLine(user.getRoom(), Language.getString("chat.joined", user.getRoom()));
             if (user.getRoom().hasTopic()) {
@@ -3581,13 +3606,17 @@ public class TwitchClient {
             if (closeChannel) {
                 closeChannel(room.getChannel());
             }
-            else {
+            else if (!isSuspended()) {
                 g.printLine(room, Language.getString("chat.left", room));
             }
         }
 
         @Override
         public void onJoin(User user) {
+            if (isSuspended()) {
+                chatLog.compact(user.getRoom().getFilename(), "JOIN", user.getRegularDisplayNick());
+                return;
+            }
             if (settings.getBoolean("showJoinsParts") && showUserInGui(user)) {
                 g.printCompact("JOIN", user);
             }
@@ -3597,6 +3626,10 @@ public class TwitchClient {
 
         @Override
         public void onPart(User user) {
+            if (isSuspended()) {
+                chatLog.compact(user.getRoom().getFilename(), "PART", user.getRegularDisplayNick());
+                return;
+            }
             if (settings.getBoolean("showJoinsParts") && showUserInGui(user)) {
                 g.printCompact("PART", user);
             }
@@ -3606,6 +3639,9 @@ public class TwitchClient {
 
         @Override
         public void onUserUpdated(User user) {
+            if (isSuspended()) {
+                return;
+            }
             if (showUserInGui(user)) {
                 g.updateUser(user);
             }
@@ -3615,6 +3651,13 @@ public class TwitchClient {
 
         @Override
         public void onChannelMessage(User user, String text, boolean action, MsgTags tags) {
+            if (isSuspended()) {
+                g.storeMinimizedChatMessage(user, text, action, tags);
+                if (!tags.isCustomReward() && autoReplyService != null) {
+                    autoReplyService.handleMessage(user, text, action, tags);
+                }
+                return;
+            }
             if (tags.isCustomReward()) {
                 String rewardInfo = (String)settings.mapGet("rewards", tags.getCustomRewardId());
                 String info = String.format("%s redeemed a custom reward (%s)",
@@ -3676,6 +3719,9 @@ public class TwitchClient {
         
         @Override
         public void onJoinScheduled(Collection<String> channels) {
+            if (isSuspended()) {
+                return;
+            }
             for (String channel : channels) {
                 g.joinScheduled(channel);
             }
@@ -3686,6 +3732,9 @@ public class TwitchClient {
 
         @Override
         public void onJoinAttempt(Room room) {
+            if (isSuspended()) {
+                return;
+            }
             /**
              * This should be the event where the channel is first opened, and
              * the stream info should be output then. If the stream info is
@@ -3703,6 +3752,9 @@ public class TwitchClient {
 
         @Override
         public void onUserAdded(User user) {
+            if (isSuspended()) {
+                return;
+            }
             if (showUserInGui(user)) {
                 g.addUser(user);
             }
@@ -3717,6 +3769,9 @@ public class TwitchClient {
 
         @Override
         public void onUserRemoved(User user) {
+            if (isSuspended()) {
+                return;
+            }
             g.removeUser(user);
         }
 

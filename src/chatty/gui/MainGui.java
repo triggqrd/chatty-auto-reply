@@ -197,7 +197,7 @@ public class MainGui extends JFrame implements Runnable {
     private StyleManager styleManager;
     private TrayIconManager trayIcon;
     private javax.swing.Timer guiStateTimer;
-    private static final int MINIMIZED_CHAT_BACKLOG_LIMIT = 5000;
+    private static final int MINIMIZED_CHAT_BACKLOG_LIMIT = 500;
     private final Deque<PendingChatMessage> minimizedChatBacklog = new ArrayDeque<>();
     private volatile boolean lowPowerChatBacklogActive;
     private int minimizedChatBacklogDropped;
@@ -1191,13 +1191,26 @@ EventLog.setMain(eventLog);
     /**
      * Bring the main window into view by bringing it out of minimization (if
      * necessary) and bringing it to the front.
+     *
+     * The brief setAlwaysOnTop toggle is the standard workaround for
+     * toFront() being ignored by macOS/Windows when another app owns the
+     * foreground window — required for the "Show" tray action to actually
+     * surface Chatty over whatever else the user is doing.
      */
     private void makeVisible() {
         // Set visible was required to show it again after being minimized to tray
         setVisible(true);
         setState(NORMAL);
         channels.getDock().showHiddenWindows();
+        boolean previousOnTop = isAlwaysOnTop();
+        if (!previousOnTop) {
+            setAlwaysOnTop(true);
+        }
         toFront();
+        requestFocus();
+        if (!previousOnTop) {
+            setAlwaysOnTop(false);
+        }
         //cleanupAfterRestoredFromTray();
         //setExtendedState(JFrame.MAXIMIZED_BOTH);
     }
@@ -3716,8 +3729,7 @@ EventLog.setMain(eventLog);
     
     public void printMessage(User user, String text2, boolean action, MsgTags tags0) {
         if (lowPowerChatBacklogActive) {
-            logMinimizedChatMessage(user, text2, action, tags0);
-            enqueueMinimizedChatMessage(user, text2, action, tags0);
+            storeMinimizedChatMessage(user, text2, action, tags0);
             return;
         }
         printMessageInternal(user, text2, action, tags0, false);
@@ -3983,6 +3995,11 @@ EventLog.setMain(eventLog);
         
         
         });
+    }
+
+    public void storeMinimizedChatMessage(User user, String text, boolean action, MsgTags tags) {
+        logMinimizedChatMessage(user, text, action, tags);
+        enqueueMinimizedChatMessage(user, text, action, tags);
     }
 
     private void logMinimizedChatMessage(User user, String text, boolean action, MsgTags tags) {

@@ -8,6 +8,7 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Rectangle;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -156,10 +157,29 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
             model.addElement(LogListItem.entry(entry));
         }
         if (!model.isEmpty()) {
-            int lastIndex = model.getSize() - 1;
-            list.ensureIndexIsVisible(lastIndex);
-            list.setSelectedIndex(lastIndex);
+            scrollToLatest();
         }
+    }
+
+    private void scrollToLatest() {
+        int lastIndex = model.getSize() - 1;
+        if (lastIndex < 0) {
+            return;
+        }
+        list.setSelectedIndex(lastIndex);
+        list.revalidate();
+        list.repaint();
+        SwingUtilities.invokeLater(() -> {
+            int index = model.getSize() - 1;
+            if (index < 0) {
+                return;
+            }
+            Rectangle bounds = list.getCellBounds(index, index);
+            if (bounds != null) {
+                list.scrollRectToVisible(bounds);
+            }
+            list.ensureIndexIsVisible(index);
+        });
     }
 
     private boolean matchesSearch(AutoReplyLogEntry entry, String searchText) {
@@ -278,14 +298,23 @@ public class AutoReplyLogSidebar extends JPanel implements AutoReplyLogStore.Lis
             // channel already includes the # prefix (e.g. "#streamer")
             String channelLabel = channel.isEmpty() ? "" : " • " + channel;
             String reply = Helper.htmlspecialchars_encode(entry.getReply());
+            String note = Helper.htmlspecialchars_encode(entry.getNote());
+            String actionLabel = entry.isSent() ? "Sent" : "Skipped";
+            String actionText = entry.isSent() ? reply : note;
+            int htmlWidth = Math.max(160, list.getWidth() - 28);
 
             titleLabel.setText(String.format(
-                    "<html><b>%s</b> • %s<br><span style='color:#aaaaaa'>Profile: %s%s</span></html>",
+                    "<html><body style='width:%dpx'><b>%s</b> • %s<br><span style='color:#aaaaaa'>Profile: %s%s</span></body></html>",
+                    htmlWidth,
                     time,
                     trigger,
                     profile,
                     channelLabel));
-            detailLabel.setText(String.format("<html><span style='color:#dddddd'>Sent: %s</span></html>", reply));
+            detailLabel.setText(String.format(
+                    "<html><body style='width:%dpx'><span style='color:#dddddd'>%s: %s</span></body></html>",
+                    htmlWidth,
+                    actionLabel,
+                    actionText));
 
             paintSelection(list, entryPanel, isSelected);
             return entryPanel;

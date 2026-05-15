@@ -68,7 +68,14 @@ public class TwitchConnection {
      */
     private final static int[] RECONNECTION_DELAY = new int[]{1, 5, 5, 10, 10, 60, 120};
 
+    /**
+     * Slower reconnect cadence for minimized low-power mode. This keeps IRC
+     * retrying indefinitely without tight retry loops while the UI is hidden.
+     */
+    private final static int[] LOW_POWER_RECONNECTION_DELAY = new int[]{15, 30, 60, 120, 180};
+
     private volatile Timer reconnectionTimer;
+    private volatile boolean lowPowerReconnect;
 
     /**
      * The username to send to the server. This is stored to reconnect.
@@ -164,6 +171,10 @@ public class TwitchConnection {
     public void setMaxReconnectionAttempts(long num) {
         this.maxReconnectionAttempts = num;
     }
+
+    public void setLowPowerReconnect(boolean lowPowerReconnect) {
+        this.lowPowerReconnect = lowPowerReconnect;
+    }
     
     public void setSpamProtection(String setting) {
         spamProtection.setLinesPerSeconds(setting);
@@ -229,10 +240,17 @@ public class TwitchConnection {
      * @return The delay in seconds
      */
     private int getReconnectionDelay(int attempt) {
-        if (attempt < 1 || attempt > RECONNECTION_DELAY.length) {
-            return getMaxReconnectionDelay();
+        if (lowPowerReconnect) {
+            return getReconnectionDelay(attempt, LOW_POWER_RECONNECTION_DELAY);
         }
-        return RECONNECTION_DELAY[attempt-1];
+        return getReconnectionDelay(attempt, RECONNECTION_DELAY);
+    }
+
+    private int getReconnectionDelay(int attempt, int[] delays) {
+        if (attempt < 1 || attempt > delays.length) {
+            return delays[delays.length - 1];
+        }
+        return delays[attempt - 1];
     }
     
     public int getState() {
@@ -412,16 +430,6 @@ public class TwitchConnection {
     public User getSpecialUser() {
         return users.specialUser;
     }
-    
-    /**
-     * Gets the maximum reconnection delay defined.
-     * 
-     * @return The delay in seconds
-     */
-    private int getMaxReconnectionDelay() {
-        return RECONNECTION_DELAY[RECONNECTION_DELAY.length - 1];
-    }
-    
     
     /**
      * Disconnect from the server or cancel trying to reconnect.

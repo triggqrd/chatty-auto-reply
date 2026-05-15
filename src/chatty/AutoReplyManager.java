@@ -614,8 +614,9 @@ public class AutoReplyManager {
         ReplySelection replySelection = ReplySelection.fromString(normalize(map.get("followUpReplySelection")));
         boolean loopReplies = toBoolean(map.get("followUpReplyLoop"), false);
         boolean enabled = toBoolean(map.get("followUpEnabled"), false);
+        boolean notificationEnabled = toBoolean(map.get("followUpNotify"), false);
         return new AutoReplyTrigger.FollowUpReply(enabled, reply, chancePercent, cooldown,
-                minDelayMs, maxDelayMs, replySelection, loopReplies);
+                minDelayMs, maxDelayMs, notificationEnabled, replySelection, loopReplies);
     }
 
     private static String normalize(Object value) {
@@ -932,6 +933,7 @@ public class AutoReplyManager {
             result.put("followUpCooldown", followUpReply.getCooldown());
             result.put("followUpMinDelayMs", followUpReply.getMinDelayMillis());
             result.put("followUpMaxDelayMs", followUpReply.getMaxDelayMillis());
+            result.put("followUpNotify", followUpReply.isNotificationEnabled());
             result.put("followUpReplySelection", followUpReply.getReplySelection().name());
             result.put("followUpReplyLoop", followUpReply.isLoopReplies());
             return result;
@@ -1105,11 +1107,12 @@ public class AutoReplyManager {
             private long cooldown;
             private long minDelayMillis;
             private long maxDelayMillis;
+            private boolean notificationEnabled;
             private ReplySelection replySelection;
             private boolean loopReplies;
 
             public FollowUpReply(boolean enabled, String reply, long chancePercent, long cooldown,
-                    long minDelayMillis, long maxDelayMillis,
+                    long minDelayMillis, long maxDelayMillis, boolean notificationEnabled,
                     ReplySelection replySelection, boolean loopReplies) {
                 this.enabled = enabled;
                 this.reply = reply == null ? "" : reply;
@@ -1117,17 +1120,18 @@ public class AutoReplyManager {
                 this.cooldown = Math.max(0, cooldown);
                 this.minDelayMillis = Math.max(0, minDelayMillis);
                 this.maxDelayMillis = Math.max(this.minDelayMillis, maxDelayMillis);
+                this.notificationEnabled = notificationEnabled;
                 this.replySelection = replySelection == null ? ReplySelection.RANDOM : replySelection;
                 this.loopReplies = loopReplies;
             }
 
             public static FollowUpReply createDisabled() {
-                return new FollowUpReply(false, "", 100, 0, 0, 0, ReplySelection.RANDOM, false);
+                return new FollowUpReply(false, "", 100, 0, 0, 0, false, ReplySelection.RANDOM, false);
             }
 
             public FollowUpReply copy() {
                 return new FollowUpReply(enabled, reply, chancePercent, cooldown,
-                        minDelayMillis, maxDelayMillis, replySelection, loopReplies);
+                        minDelayMillis, maxDelayMillis, notificationEnabled, replySelection, loopReplies);
             }
 
             public boolean isEnabled() {
@@ -1179,6 +1183,14 @@ public class AutoReplyManager {
 
             public void setMaxDelayMillis(long maxDelayMillis) {
                 this.maxDelayMillis = Math.max(this.minDelayMillis, maxDelayMillis);
+            }
+
+            public boolean isNotificationEnabled() {
+                return notificationEnabled;
+            }
+
+            public void setNotificationEnabled(boolean notificationEnabled) {
+                this.notificationEnabled = notificationEnabled;
             }
 
             public ReplySelection getReplySelection() {

@@ -8,6 +8,7 @@ import chatty.gui.components.LinkLabel;
 import chatty.gui.notifications.Notification;
 import chatty.lang.Language;
 import chatty.util.Debugging;
+import chatty.util.MiscUtil;
 import chatty.util.Sound;
 import chatty.util.StringUtil;
 import chatty.util.commands.CustomCommand;
@@ -81,7 +82,8 @@ public class NotificationSettings extends SettingsPanel {
         
         Map<Long, String> nTypeOptions = new LinkedHashMap<>();
         nTypeOptions.put(NOTIFICATION_TYPE_OFF, "Off");
-        nTypeOptions.put(NOTIFICATION_TYPE_CUSTOM, "Chatty Notifications");
+        nTypeOptions.put(NOTIFICATION_TYPE_CUSTOM,
+                MiscUtil.OS_MAC ? "Native macOS Notifications" : "Chatty Notifications");
         nTypeOptions.put(NOTIFICATION_TYPE_TRAY, "Tray Notifications (OS dependant)");
         nTypeOptions.put(NOTIFICATION_TYPE_COMMAND, "Run OS Command");
         nType = new ComboLongSetting(nTypeOptions);
@@ -432,7 +434,7 @@ public class NotificationSettings extends SettingsPanel {
     }
     
     private void updateSettingsState() {
-        boolean enabled = nType.getSettingValue().equals(Long.valueOf(0));
+        boolean enabled = nType.getSettingValue().equals(Long.valueOf(0)) && !MiscUtil.OS_MAC;
         boolean cmdEnabled = nType.getSettingValue().equals(Long.valueOf(2));
 
         nPosition.setEnabled(enabled);

@@ -135,8 +135,20 @@ public class AutoReplyLogDialog extends JDialog implements AutoReplyService.List
     }
 
     private String formatEntry(AutoReplyEvent event) {
-        String time = DateTime.format(event.getSentAtMillis());
+        String time = DateTime.format(event.isSent() ? event.getSentAtMillis() : event.getMatchedAtMillis());
         long delay = event.getDelayMillis();
+
+        if (!event.isSent()) {
+            return String.format(
+                    "[%s] profile=\"%s\" trigger=\"%s\" user=%s channel=%s skipped=\"%s\"",
+                    time,
+                    event.getProfileName(),
+                    event.getTriggerName(),
+                    event.getUser(),
+                    event.getChannel(),
+                    event.getNote()
+            );
+        }
 
         return String.format(
                 "[%s] profile=\"%s\" trigger=\"%s\" user=%s channel=%s delay=%d ms",
